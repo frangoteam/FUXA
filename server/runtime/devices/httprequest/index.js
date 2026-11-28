@@ -35,6 +35,9 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     var lastStatus = '';                // Last webapi status
     var varsValue = [];                 // Signale to send to frontend { id, type, value }
     var requestItemsMap = Object.create(null);           // Map of request (JSON, CSV, XML, ...) {key: item path, value: tag}
+    var identityPaths = new Set();                       // configured identity paths of array references, e.g. 'groups:[1]:items:[]:code'
+    var identityWarned = new Set();                      // tag ids already warned for identity not found
+    const LAST_INDEX = /\[\d+\](?=[^\[]*$)/;             // last array index of a flat address, e.g. 'groups:[1]:items:[0]:code' -> '[0]'
     var overloading = 0;                // Overloading counter to mange the break connection
     var lastTimestampRequest;           // Last Timestamp request
     var lastTimestampValue;             // Last Timestamp of asked values
@@ -191,9 +194,14 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         data = JSON.parse(JSON.stringify(_data));
         try {
             requestItemsMap = Object.create(null);
+            identityPaths.clear();
+            identityWarned.clear();
             var count = Object.keys(data.tags).length;
             for (var id in data.tags) {
                 const address = data.tags[id].address || data.tags[id].id;
+                if (_isIdentityTag(data.tags[id], address)) {
+                    identityPaths.add(address.replace(LAST_INDEX, '[]'));
+                }
                 if (!requestItemsMap[address]) {
                     requestItemsMap[address] = [data.tags[id]];
                 } else {
@@ -385,11 +393,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             var someval = false;
             var result = {};
             var items = dataToFlat(reqdata, apiProperty);
+            var identityIndex = _buildIdentityIndex(items);
             for (var key in requestItemsMap) {
                 for (var index in requestItemsMap[key]) {
                     var tag = requestItemsMap[key][index];
                     if (tag) {
-                        const mapped = _getMappedItem(items, tag, key);
+                        const mapped = _getMappedItem(items, tag, key, identityIndex);
                         if (!mapped.found) {
                             continue;
                         }
@@ -428,32 +437,56 @@ function HTTPclient(_data, _logger, _events, _runtime) {
      * Array references use the identifier selected in the tag editor instead
      * of retaining the numeric position from the response used for setup.
      */
-    var _getMappedItem = function (items, tag, address) {
-        if (tag.memaddress && tag.options && tag.options.selid && tag.options.selval) {
-            const parts = address.split(/\[\d+\]/);
-            if (parts.length > 1) {
-                const pattern = new RegExp('^' + parts.map(_escapeRegExp).join('\\[(\\d+)\\]') + '$');
-                const hasSelectedKey = Object.prototype.hasOwnProperty.call(tag.options, 'selkey');
-                const selectedKey = hasSelectedKey ? tag.options.selkey : tag.name;
-                for (const itemAddress of Object.keys(items)) {
-                    const match = pattern.exec(itemAddress);
-                    if (!match) {
-                        continue;
-                    }
-                    const identityMatches = hasSelectedKey
-                        ? items[itemAddress] === selectedKey
-                        : String(items[itemAddress]) === String(selectedKey);
-                    if (!identityMatches) {
-                        continue;
-                    }
-                    let arrayIndex = 0;
-                    const valueAddress = tag.memaddress.replace(/\[\d+\]/g, () => `[${match[++arrayIndex]}]`);
-                    if (Object.prototype.hasOwnProperty.call(items, valueAddress)) {
-                        return { found: true, value: items[valueAddress], type: items[itemAddress]?.type };
-                    }
+    /**
+     * Tag selected from a JSON array by identity (selid) and value (selval)
+     */
+    var _isIdentityTag = function (tag, address) {
+        return !!(tag.memaddress && tag.options && tag.options.selid && tag.options.selval && LAST_INDEX.test(address));
+    }
+
+    /**
+     * Index the array elements of the response by typed identity, limited to the configured identity paths:
+     * 'groups:[1]:items:[]:code=4' -> '[2]', 'groups:[1]:items:[]:code="4"' -> '[3]'
+     * (first occurrence wins)
+     */
+    var _buildIdentityIndex = function (items) {
+        const index = new Map();
+        if (!identityPaths.size) {
+            return index;
+        }
+        for (const address in items) {
+            const match = LAST_INDEX.exec(address);
+            if (match) {
+                const path = address.replace(LAST_INDEX, '[]');
+                if (!identityPaths.has(path)) {
+                    continue;
                 }
-                return { found: false };
+                const identity = path + '=' + JSON.stringify(items[address]);
+                if (!index.has(identity)) {
+                    index.set(identity, match[0]);
+                }
             }
+        }
+        return index;
+    }
+
+    var _getMappedItem = function (items, tag, address, identityIndex) {
+        if (_isIdentityTag(tag, address)) {
+            const path = address.replace(LAST_INDEX, '[]') + '=';
+            const arrayIndex = Object.prototype.hasOwnProperty.call(tag.options, 'selkey')
+                ? identityIndex.get(path + JSON.stringify(tag.options.selkey))
+                // legacy tag: identity is the tag name (string), may match a string or a number/boolean
+                : identityIndex.get(path + JSON.stringify(tag.name)) ?? identityIndex.get(path + tag.name);
+            const valueAddress = arrayIndex && tag.memaddress.replace(LAST_INDEX, arrayIndex);
+            if (valueAddress && Object.prototype.hasOwnProperty.call(items, valueAddress)) {
+                return { found: true, value: items[valueAddress] };
+            }
+            // never fall back to the array position: it could be another object's value
+            if (!identityWarned.has(tag.id)) {
+                identityWarned.add(tag.id);
+                logger.warn(`'${data.name}' tag '${tag.name}' identity not found in response (${address})`);
+            }
+            return { found: false };
         }
         if (!Object.prototype.hasOwnProperty.call(items, address)) {
             return { found: false };
@@ -464,10 +497,6 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             value: items[valueAddress],
             type: items[address]?.type
         };
-    }
-
-    var _escapeRegExp = function (value) {
-        return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }
 
     /**
