@@ -64,6 +64,31 @@ Configure a FUXA WebAPI device to use this URL as its GET tags endpoint, then op
 
 This is a local test fixture, not a production API. The server binds to `0.0.0.0`; if FUXA runs on another machine or in a container, use the simulator host's reachable address and restrict access to the test network. The WebAPI browser preserves response insertion order, so this simulator checks tree display and selection but does not by itself exercise the sorted OPC UA ordering path.
 
+### Array identity
+
+`http://localhost:1888/api/identity` checks that tags selected from JSON arrays stay bound to the selected object when the response order changes. The arrays are reordered at every request, and every value tells which object it belongs to (base value + request counter modulo 10), so a tag bound to the wrong object shows the wrong base:
+
+| Array | ID field | Value field | Expected values | Checks |
+|---|---|---|---|---|
+| `sensors` | `name` | `value` | `AI-Humi` 100–109, `AI-Flow` 200–209, `AI-Temp` 300–309 | reordered array |
+| `groups` → `[0]` → `items` | `code` | `reading` | code 1/2/3: 1100/1200/1300 + 0–9 | same codes in different groups |
+| `groups` → `[1]` → `items` | `code` | `reading` | code 1/2/3: 2100/2200/2300 + 0–9 | outer position is kept |
+| `mixed` | `id` | `value` | number `1` 10–19, string `"1"` 20–29 | typed identity |
+| `partial` | `code` | `value` | `P1` 500–509, `P2` 600–609, `P3` 700–709 | `P2` is missing in two requests out of four: its tag must keep the last value, never 5xx or 7xx |
+
+`plain:integer` is a direct path (no arrays) and must increase at every poll.
+
+Two arrays are never reordered and check that tags selected by array index keep working as before. Select their values directly with the checkbox in the tag browser, without choosing an ID/value field (fields placed directly in an array object have no checkbox: they can be selected only through the ID/value fields):
+
+| Array | Tag | Expected values |
+|---|---|---|
+| `indexed` | `[0]` → `data` → `value`, `[1]` → `data` → `value`, `[2]` → `data` → `value` | 4000–4009, 5000–5009, 6000–6009 |
+| `numbers` | `[0]`, `[1]`, `[2]` | 40–49, 50–59, 60–69 |
+
+Add `?freeze=1` to keep the original order and always include `P2`. Use it to configure the tags in the WebAPI tag browser, then remove it from the device address to start the reordering. With `?freeze=1` all versions show correct values; without it, a version binding array tags by position shows values of other objects.
+
+Tags created by a version without the selected identity (`selkey`) are read by their tag name, so do not rename them for this check. With such tags the two `mixed` tags are both named `1` and cannot be told apart.
+
 ## BACnet object-list simulator
 
 `bacnet-object-list-simulator.js` emulates a BACnet/IP device for FUXA discovery and runtime reads. It advertises a device, provides analog and binary objects with names and present values, and supports `ReadPropertyMultiple` polling. Its sample points include `Temperature` (AI, 22.6), `Pressure` (AI, 4.8), `Temperature Setpoint` (AO, 22.0), and `Pressure Setpoint` (AO, 5.0), plus pump and alarm points. Analog/binary output objects accept writes to `PRESENT_VALUE`. It also simulates a device without segmented responses: a complete `OBJECT_LIST` read aborts with `segmentationNotSupported`, while the array length and individual entries are available by index. The simulator uses the server's bundled `node-bacnet` library.
