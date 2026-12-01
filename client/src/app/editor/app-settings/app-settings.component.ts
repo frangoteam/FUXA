@@ -8,6 +8,7 @@ import { ToastrService } from 'ngx-toastr';
 
 import { AlarmsRetentionType, AppSettings, DaqStore, DaqStoreRetentionType, DaqStoreType, MailMessage, SmtpSettings, StoreCredentials, LogsSettings, AlarmsSettings } from '../../_models/settings';
 import { Utils } from '../../_helpers/utils';
+import { APP_LANGUAGES } from '../../_models/language';
 
 @Component({
     selector: 'app-app-settings',
@@ -16,21 +17,7 @@ import { Utils } from '../../_helpers/utils';
 })
 export class AppSettingsComponent implements OnInit {
 
-    languageType = [
-		{ text: 'dlg.app-language-de', value: 'de' },
-		{ text: 'dlg.app-language-en', value: 'en' },
-		{ text: 'dlg.app-language-es', value: 'es' },
-		{ text: 'dlg.app-language-fr', value: 'fr' },
-		{ text: 'dlg.app-language-ko', value: 'ko' },
-		{ text: 'dlg.app-language-pt', value: 'pt' },
-		{ text: 'dlg.app-language-ru', value: 'ru' },
-		{ text: 'dlg.app-language-sv', value: 'sv' },
-		{ text: 'dlg.app-language-tr', value: 'tr' },
-		{ text: 'dlg.app-language-ua', value: 'ua' },
-		{ text: 'dlg.app-language-zh-cn', value: 'zh-cn' },
-		{ text: 'dlg.app-language-ja', value: 'ja' },
-		{ text: 'dlg.app-language-zh-tw', value: 'zh-tw' },
-	];
+    languageType = APP_LANGUAGES.map(language => ({ ...language }));
 
     authType = [
 		{ text: 'dlg.app-auth-disabled', value: '' },
@@ -51,6 +38,7 @@ export class AppSettingsComponent implements OnInit {
     originalSecureEnabled = false;
     authentication = '';
     authenticationTooltip = '';
+    authOnlyEditorTooltip = '';
     smtpTesting = false;
     smtpTestAddress = '';
     showPassword = false;
@@ -79,6 +67,7 @@ export class AppSettingsComponent implements OnInit {
             this.nodeRedAuthModeType[i].text = this.translateService.instant(this.nodeRedAuthModeType[i].text);
         }
         this.translateService.get('dlg.app-auth-tooltip').subscribe((txt: string) => { this.authenticationTooltip = txt; });
+        this.translateService.get('dlg.app-settings-auth-only-editor-tooltip').subscribe((txt: string) => { this.authOnlyEditorTooltip = txt; });
 
         if (this.settings.secureEnabled) {
             this.authentication = this.settings.tokenExpiresIn;
@@ -86,6 +75,9 @@ export class AppSettingsComponent implements OnInit {
         this.originalSecureEnabled = this.settings.secureEnabled;
         if (Utils.isNullOrUndefined(this.settings.broadcastAll)) {
             this.settings.broadcastAll = true;
+        }
+        if (Utils.isNullOrUndefined(this.settings.lazyViewLoading)) {
+            this.settings.lazyViewLoading = false;
         }
         if (Utils.isNullOrUndefined(this.settings.logFull)) {
             this.settings.logFull = false;
@@ -170,7 +162,7 @@ export class AppSettingsComponent implements OnInit {
         if (!this.settings.smtp.host || !this.settings.smtp.host.length) {
             return false;
         }
-        if (!this.settings.smtp.username || !this.settings.smtp.username.length) {
+        if (!this.settings.smtp.port) {
             return false;
         }
         if (!this.smtpTestAddress || !this.smtpTestAddress.length) {

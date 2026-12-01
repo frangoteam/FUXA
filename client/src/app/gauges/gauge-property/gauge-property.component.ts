@@ -4,12 +4,13 @@ import { MAT_DIALOG_DATA as MAT_DIALOG_DATA, MatDialog as MatDialog, MatDialogRe
 import { FlexHeadComponent } from './flex-head/flex-head.component';
 import { FlexEventComponent } from './flex-event/flex-event.component';
 import { FlexActionComponent } from './flex-action/flex-action.component';
-import { GaugeProperty, GaugeSettings, View, WidgetProperty } from '../../_models/hmi';
+import { ButtonActionMode, GaugeProperty, GaugeSettings, View, WidgetProperty } from '../../_models/hmi';
 import { Script } from '../../_models/script';
 import { PropertyType } from './flex-input/flex-input.component';
 import { PermissionData, PermissionDialogComponent } from './permission-dialog/permission-dialog.component';
 import { SettingsService } from '../../_services/settings.service';
 import { Device } from '../../_models/device';
+import { HtmlButtonComponent } from '../controls/html-button/html-button.component';
 
 @Component({
     selector: 'gauge-property',
@@ -139,6 +140,15 @@ export class GaugePropertyComponent implements AfterViewInit {
         return this.data.languageTextEnabled || (this.dialogType === GaugeDialogType.RangeAndText);
     }
 
+    isButton() {
+        return this.data.settings?.type === HtmlButtonComponent.TypeTag;
+    }
+
+    isButtonActionInvalid() {
+        const action = this.property?.buttonAction;
+        return this.isButton() && !!action && action.mode !== ButtonActionMode.none && !HtmlButtonComponent.isButtonActionValid(action);
+    }
+
     isAlarmToShow() {
         if (this.dialogType === GaugeDialogType.RangeWithAlarm) {
             return true;
@@ -203,7 +213,8 @@ export enum GaugeDialogType {
     Input,
     Panel,
     Video,
-    Scheduler
+    Scheduler,
+    Recipe
 }
 
 export interface GaugePropertyData {

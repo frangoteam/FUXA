@@ -15,7 +15,7 @@ import {
 import { Subject, Subscription, take } from 'rxjs';
 import { ChangeDetectorRef } from '@angular/core';
 
-import { Event, GaugeEvent, GaugeEventActionType, GaugeSettings, GaugeProperty, GaugeEventType, GaugeRangeProperty, GaugeStatus, Hmi, View, ViewType, Variable, ZoomModeType, InputOptionType, DocAlignType, DictionaryGaugeSettings, GaugeEventRelativeFromType, ViewEventType, InputActionEscType, IPropertyVariable } from '../_models/hmi';
+import { Event, GaugeEvent, GaugeEventActionType, GaugeSettings, GaugeProperty, GaugeEventType, GaugeRangeProperty, GaugeStatus, Hmi, View, ViewType, Variable, ZoomModeType, InputOptionType, DocAlignType, DictionaryGaugeSettings, GaugeEventRelativeFromType, ViewEventType, InputActionEscType, IPropertyVariable, DocProfile } from '../_models/hmi';
 import { GaugesManager } from '../gauges/gauges.component';
 import { Utils } from '../_helpers/utils';
 import { ScriptParam, SCRIPT_PARAMS_MAP, ScriptParamType } from '../_models/script';
@@ -27,6 +27,7 @@ import { NgxTouchKeyboardDirective } from '../framework/ngx-touch-keyboard/ngx-t
 import { HmiService } from '../_services/hmi.service';
 import { EndPointApi } from '../_helpers/endpointapi';
 import { HtmlSelectComponent } from '../gauges/controls/html-select/html-select.component';
+import { HtmlButtonComponent } from '../gauges/controls/html-button/html-button.component';
 import { FuxaViewDialogComponent, FuxaViewDialogData } from './fuxa-view-dialog/fuxa-view-dialog.component';
 import { DialogPosition as DialogPosition, MatDialog as MatDialog } from '@angular/material/dialog';
 import { WebcamPlayerDialogComponent, WebcamPlayerDialogData } from '../gui-helpers/webcam-player/webcam-player-dialog/webcam-player-dialog.component';
@@ -53,6 +54,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
     @Input() sourceDeviceId: string;
     @Output() onclose = new EventEmitter();
     @Output() ongoto: EventEmitter<string> = new EventEmitter();
+    @Output() onpage: EventEmitter<PageNavigationRequest> = new EventEmitter();
 
     @ViewChild('dataContainer', {static: false}) dataContainer: ElementRef;
     @ViewChild('inputDialogRef', {static: false}) inputDialogRef: ElementRef;
@@ -84,6 +86,8 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
     private destroy$ = new Subject<void>();
     private loadOk = false;
     private zIndexCounter = 1000;
+
+    private buttonActionDisposers: Array<() => void> = [];
 
     constructor(
         private translateService: TranslateService,
@@ -132,6 +136,8 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
             if (this['subscriptionOnGaugeEvent']) {
                 this['subscriptionOnGaugeEvent'].unsubscribe();
             }
+            this.buttonActionDisposers.forEach(dispose => dispose());
+            this.buttonActionDisposers = []; // prevent running dispose again if ngOnDestroy is called multiple times
             if (this.inputDialogRef) {
                 this.inputDialogRef.nativeElement.style.display = 'none';
             }
@@ -146,8 +152,9 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         }
     }
 
-    private loadVariableMapping(variablesMapped?: any) {
+    public loadVariableMapping(variablesMapped?: any) {
         try {
+            this.plainVariableMapping = {};
             if (variablesMapped) {
                 this.variablesMapping = variablesMapped;
             }
@@ -187,7 +194,22 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
      */
     public loadHmi(view: View, legacyProfile?: boolean) {
         this.viewLoaded = false;
+        this.viewRenderDelay = 0;
         if (this.loadOk || !view) {
+            this.viewLoaded = true;
+            return;
+        }
+        if (this.projectService.isViewLazy(view)) {
+            this.resolveView(view).then(resolvedView => {
+                this.loadResolvedHmi(resolvedView, legacyProfile);
+            });
+            return;
+        }
+        this.loadResolvedHmi(this.normalizeView(view), legacyProfile);
+    }
+
+    private loadResolvedHmi(view: View, legacyProfile?: boolean) {
+        if (!view) {
             this.viewLoaded = true;
             return;
         }
@@ -200,6 +222,8 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                     this.gaugesManager.unbindGauge(this.id);
                     this.clearGaugeStatus();
                     this.viewContainerRef.clear();
+                    this.buttonActionDisposers.forEach(dispose => dispose());
+                    this.buttonActionDisposers = [];
                     this.dataContainer.nativeElement.innerHTML = '';
                 } catch (err) {
                     console.error(err);
@@ -211,13 +235,16 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                 if (view.type === this.cardViewType || view.type === ViewType.maps) {
                     this.ongoto.emit(view.id);
                     return;
+                } else if (typeof view.svgcontent !== 'string') {
+                    console.warn(`View '${view.name || view.id}' has no SVG content. Render skipped.`);
+                    return;
                 } else {
                     this.dataContainer.nativeElement.innerHTML = view.svgcontent.replace('<title>Layer 1</title>', '');
                 }
-                if (view.profile.bkcolor && (this.child || legacyProfile)) {
+                if (view.profile?.bkcolor && (this.child || legacyProfile)) {
                     this.dataContainer.nativeElement.style.backgroundColor = view.profile.bkcolor;
                 }
-                if (view.profile.align && !this.child) {
+                if (view.profile?.align && !this.child) {
                     FuxaViewComponent.setAlignStyle(view.profile.align, this.dataContainer.nativeElement);
                 }
             }
@@ -234,6 +261,8 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                 });
                 this.viewRenderDelay = view.profile?.viewRenderDelay || 0;
             }
+        } catch (err) {
+            console.error('FUXA loadHmi error', err);
         } finally {
             // Garantisce sempre il completamento
             setTimeout(() => {
@@ -562,7 +591,17 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                     self.runEvents(self, ga, ev, mouseOutEvents);
                 });
             }
+            if (HtmlButtonComponent.hasButtonAction(ga)) {
+                self.bindButtonAction(ga, svgele.node);
+            }
         }
+    }
+
+    private bindButtonAction(ga: GaugeSettings, element: HTMLElement) {
+        this.buttonActionDisposers.push(HtmlButtonComponent.bindAction(ga, element, {
+            read: () => this.hmiService.variables[ga.property.variableId]?.value,
+            write: (value: string) => this.gaugesManager.putSignalValue(ga.property.variableId, value)
+        }));
     }
 
     public runEvents(self: any, ga: GaugeSettings, ev: any, events: any) {
@@ -570,7 +609,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
             let actindex = Object.keys(GaugeEventActionType).indexOf(events[i].action);
             let eventTypes = Object.values(GaugeEventActionType);
             if (eventTypes.indexOf(GaugeEventActionType.onpage) === actindex) {
-                self.loadPage(ev, events[i].actparam, events[i].actoptions);
+                self.onPageRequest({ event: ev, viewref: events[i].actparam, options: events[i].actoptions });
             } else if (eventTypes.indexOf(GaugeEventActionType.onwindow) === actindex) {
                 self.onOpenCard(ga.id, ev, events[i].actparam, events[i].actoptions);
             } else if (eventTypes.indexOf(GaugeEventActionType.ondialog) === actindex) {
@@ -628,6 +667,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
             this.touchKeyboard.ngxTouchKeyboardFullScreen = true;
         }
         if (htmlevent.type === 'key-enter') {
+            let submittingByEnter = false;
             htmlevent.dom.onkeydown = function(ev) {
                 if (ev.key === 'Enter') {
                     const isToSkip = HtmlInputComponent.SkipEnterEvent.includes((htmlevent?.dom?.nodeName ?? '').toLowerCase());
@@ -645,7 +685,13 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                     else {
                         htmlevent.value = res.value;
                         self.gaugesManager.putEvent(htmlevent);
-                        htmlevent.dom.blur();
+                        // blur fires synchronously; Confirm on leave must not submit again.
+                        submittingByEnter = true;
+                        try {
+                            htmlevent.dom.blur();
+                        } finally {
+                            submittingByEnter = false;
+                        }
                     }
                     if (htmlevent.ga.type === HtmlInputComponent.TypeTag) {
                         // htmlevent.dom.focus();
@@ -717,7 +763,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                     }
                     // Remove any error message when input is blured
                     htmlevent.dom.setCustomValidity('');
-                    self.checkRestoreValue(htmlevent);
+                    self.checkRestoreValue(htmlevent, submittingByEnter);
                 };
 
                 htmlevent.dom.oninput = function(ev){
@@ -739,7 +785,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         }
     }
 
-    private checkRestoreValue(htmlevent: Event) {
+    private checkRestoreValue(htmlevent: Event, submittingByEnter: boolean = false) {
         if (htmlevent.ga?.property?.options?.updated &&
             (htmlevent.ga.property.options.updatedEsc || htmlevent.ga.property.options.actionOnEsc === InputActionEscType.update)) {
             //ToDo there is definitely a better way
@@ -750,7 +796,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                     htmlevent.dom.value = currentInputValue;
                 }
             }, 1000);
-        } else if (htmlevent.ga?.property?.options?.actionOnEsc === InputActionEscType.enter) {
+        } else if (!submittingByEnter && htmlevent.ga?.property?.options?.actionOnEsc === InputActionEscType.enter) {
             this.emulateEnterKey(htmlevent.dom);
         }
     }
@@ -781,15 +827,43 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         element.style.backgroundColor = this.view.profile.bkcolor;
     }
 
-    private getView(viewref: string): View {
+    private async getView(viewref: string): Promise<View> {
+        if (!viewref) {
+            return null;
+        }
         let view: View;
         const hmi = this.hmi ?? this.hmiService.hmi;
         for (let i = 0; i < hmi?.views?.length; i++) {
-            if (hmi.views[i]?.id === viewref) {
+            if (hmi.views[i]?.id === viewref || hmi.views[i]?.name === viewref) {
                 view = hmi.views[i];
                 break;
             }
         }
+        return this.resolveView(view);
+    }
+
+    private async resolveView(view: View): Promise<View> {
+        if (!view) {
+            return null;
+        }
+        try {
+            if (this.projectService.isViewLazy(view)) {
+                view = await this.projectService.ensureViewLoaded(view.id);
+            }
+        } catch (err) {
+            console.warn(`Unable to load view '${view.name || view.id}'.`, err);
+            return null;
+        }
+        return this.normalizeView(view);
+    }
+
+    private normalizeView(view: View): View {
+        if (!view) {
+            return null;
+        }
+        view.profile = view.profile ?? new DocProfile();
+        view.items = view.items ?? {};
+        view.variables = view.variables ?? {};
         return view;
     }
 
@@ -819,8 +893,16 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         this.cards = [];
     }
 
-    loadPage(param: any, viewref: string, options: any) {
-        let view: View = this.getView(viewref);
+    onPageRequest(request: PageNavigationRequest) {
+        if (this.child) {
+            this.onpage.emit(request);
+            return;
+        }
+        return this.loadPage(request.event, request.viewref, request.options);
+    }
+
+    async loadPage(param: any, viewref: string, options: any) {
+        let view: View = await this.getView(viewref);
         this.closeAllCards();
         if (view) {
             if (options?.variablesMapping) {
@@ -828,20 +910,25 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
             }
             this.sourceDeviceId = options.sourceDeviceId;
             this.loadHmi(view, true);
-            if (param.scaleMode) {
+            if (param?.scaleMode) {
                 Utils.resizeViewRev(this.dataContainer.nativeElement, this.dataContainer.nativeElement.parentElement?.parentElement, param.scaleMode);
             }
         }
     }
 
-    openDialog(event, viewref: string, options: any = {}) {
+    async openDialog(event, viewref: string, options: any = {}) {
+        const view = await this.getView(viewref);
+        if (!view) {
+            return;
+        }
         let dialogData = <FuxaViewDialogData>{
-            view: this.getView(viewref),
+            view: view,
             bkColor: 'transparent',
             variablesMapping: options.variablesMapping,
             disableDefaultClose: options.hideClose,
             gaugesManager: this.gaugesManager,
-            sourceDeviceId: options.sourceDeviceId
+            sourceDeviceId: options.sourceDeviceId,
+            onPage: request => this.onPageRequest(request)
         };
         let dialogRef = this.fuxaDialog.open(FuxaViewDialogComponent, {
             panelClass: 'fuxa-dialog-property',
@@ -867,12 +954,12 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         return this.zIndexCounter;
     }
 
-    onOpenCard(id: string, event: PointerEvent | TouchEvent | any, viewref: string, options: any = {}) {
+    async onOpenCard(id: string, event: PointerEvent | TouchEvent | any, viewref: string, options: any = {}) {
         if (options?.singleCard) {
             this.cards = [];
             this.changeDetector.detectChanges();
         }
-        let view: View = this.getView(viewref);
+        let view: View = await this.getView(viewref);
         if (!view) {
             return;
         }
@@ -896,11 +983,11 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                 card.y += eventPos.y ?? 0;
             }
         }
-        if (this.hmi.layout.hidenavigation) {
+        if (this.hmi?.layout?.hidenavigation) {
             card.y -= 48;
         }
-        card.width = view.profile.width;
-        card.height = view.profile.height;
+        card.width = view.profile?.width ?? 1024;
+        card.height = view.profile?.height ?? 768;
         card.view = view;
         card.variablesMapping = options?.variablesMapping;
         card.disableDefaultClose = options?.hideClose;
@@ -1004,6 +1091,9 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
     onRunScript(event: GaugeEvent) {
         if (event.actparam) {
             let torun = Utils.clone(this.projectService.getScripts().find(dataScript => dataScript.id == event.actparam));
+            if (!torun) {
+                return;
+            }
             torun.parameters = Utils.clone(<ScriptParam[]>event.actoptions[SCRIPT_PARAMS_MAP]);
             const placeholders = torun.parameters.filter(param => param.value?.startsWith(PlaceholderDevice.id)).map(param => param.value);
             if (placeholders?.length) {
@@ -1021,9 +1111,13 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         }
     }
 
-    onMonitor(gaugeSettings: GaugeSettings, event: any, viewref: string, options: any = {}) {
+    async onMonitor(gaugeSettings: GaugeSettings, event: any, viewref: string, options: any = {}) {
+        const view = await this.getView(viewref);
+        if (!view) {
+            return;
+        }
         let dialogData = <WebcamPlayerDialogData>{
-            view: this.getView(viewref),
+            view: view,
             bkColor: 'transparent',
             gaugesManager: this.gaugesManager,
             ga: gaugeSettings
@@ -1166,6 +1260,12 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
             nativeElement.style.transform = 'translate(-50%, -50%)';
         }
     }
+}
+
+export interface PageNavigationRequest {
+    event: any;
+    viewref: string;
+    options: any;
 }
 
 interface VariableMappingType {

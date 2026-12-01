@@ -21,6 +21,7 @@ export class HmiService {
     @Output() onVariableChanged: EventEmitter<Variable> = new EventEmitter();
     @Output() onDeviceChanged: EventEmitter<boolean> = new EventEmitter();
     @Output() onDeviceBrowse: EventEmitter<any> = new EventEmitter();
+    @Output() onDeviceBrowseForDevices: EventEmitter<any> = new EventEmitter();
     @Output() onDeviceNodeAttribute: EventEmitter<any> = new EventEmitter();
     @Output() onDaqResult: EventEmitter<DaqResult> = new EventEmitter();
     @Output() onDeviceProperty: EventEmitter<any> = new EventEmitter();
@@ -35,6 +36,14 @@ export class HmiService {
     @Output() onSchedulerEventActive: EventEmitter<any> = new EventEmitter();
     @Output() onSchedulerRemainingTime: EventEmitter<any> = new EventEmitter();
     @Output() onGaugeEvent: EventEmitter<any> = new EventEmitter();
+    @Output() onWriteUnauthorized: EventEmitter<void> = new EventEmitter();
+    @Output() onRecipeDownloadProgress: EventEmitter<any> = new EventEmitter();
+    @Output() onRecipeDownloadComplete: EventEmitter<any> = new EventEmitter();
+    @Output() onRecipeDownloadError: EventEmitter<any> = new EventEmitter();
+    @Output() onRecipeUploadProgress: EventEmitter<any> = new EventEmitter();
+    @Output() onRecipeUploadComplete: EventEmitter<any> = new EventEmitter();
+    @Output() onRecipeUploadError: EventEmitter<any> = new EventEmitter();
+    @Output() onRecipeCanceled: EventEmitter<any> = new EventEmitter();
 
     onServerConnection$ = new BehaviorSubject<boolean>(false);
 
@@ -195,7 +204,12 @@ export class HmiService {
         this.socket?.close();
         this.socketToken = normalizedToken;
         const query = normalizedToken ? { token: normalizedToken } : {};
-        this.socket = io(this.endPointConfig, { query });
+        const socketUrl = new URL(this.endPointConfig, location.origin);
+        const socketPath = socketUrl.pathname.replace(/\/+$/, '') + '/socket.io';
+        this.socket = io(socketUrl.origin, {
+            path: socketPath,
+            query
+        });
         this.socket.on('connect', () => {
             this.onServerConnection$.next(true);
             this.tagsSubscribe();
@@ -246,6 +260,12 @@ export class HmiService {
         });
         // devices values
         this.socket.on(IoEventTypes.DEVICE_VALUES, (message) => {
+            if (message.cmd === 'set-unauthorized') {
+                // the rejected write already overwrote the local value optimistically; resync from the server
+                this.askDeviceValues();
+                this.onWriteUnauthorized.emit();
+                return;
+            }
             const updateVariable = (id: string, value: any, timestamp: any, quality: any) => {
                 if (Utils.isNullOrUndefined(this.variables[id])) {
                     this.variables[id] = new Variable(id, null, null);
@@ -273,6 +293,9 @@ export class HmiService {
         // device browse
         this.socket.on(IoEventTypes.DEVICE_BROWSE, (message) => {
             this.onDeviceBrowse.emit(message);
+        });
+        this.socket.on(IoEventTypes.DEVICE_BROWSE_FOR_DEVICES, (message) => {
+            this.onDeviceBrowseForDevices.emit(message);
         });
         // scheduler updated (one-time events removed, etc.)
         this.socket.on(IoEventTypes.SCHEDULER_UPDATED, (message) => {
@@ -316,6 +339,28 @@ export class HmiService {
         });
         this.socket.on(IoEventTypes.ALIVE, (message) => {
             this.onServerConnection$.next(true);
+        });
+        // recipes
+        this.socket.on(IoEventTypes.RECIPE_DOWNLOAD_PROGRESS, (message) => {
+            this.onRecipeDownloadProgress.emit(message);
+        });
+        this.socket.on(IoEventTypes.RECIPE_DOWNLOAD_COMPLETE, (message) => {
+            this.onRecipeDownloadComplete.emit(message);
+        });
+        this.socket.on(IoEventTypes.RECIPE_DOWNLOAD_ERROR, (message) => {
+            this.onRecipeDownloadError.emit(message);
+        });
+        this.socket.on(IoEventTypes.RECIPE_UPLOAD_PROGRESS, (message) => {
+            this.onRecipeUploadProgress.emit(message);
+        });
+        this.socket.on(IoEventTypes.RECIPE_UPLOAD_COMPLETE, (message) => {
+            this.onRecipeUploadComplete.emit(message);
+        });
+        this.socket.on(IoEventTypes.RECIPE_UPLOAD_ERROR, (message) => {
+            this.onRecipeUploadError.emit(message);
+        });
+        this.socket.on(IoEventTypes.RECIPE_CANCELED, (message) => {
+            this.onRecipeCanceled.emit(message);
         });
         this.askDeviceValues();
         this.askAlarmsStatus();
@@ -408,6 +453,12 @@ export class HmiService {
         }
     }
 
+    public askDeviceBrowseForDevices(deviceId: string) {
+        if (this.socket) {
+            this.socket.emit(IoEventTypes.DEVICE_BROWSE_FOR_DEVICES, { device: deviceId });
+        }
+    }
+
     /**
      * Ask device node attribute to backend
      */
@@ -472,6 +523,16 @@ export class HmiService {
                 enable: enable
             };
             this.socket.emit(IoEventTypes.DEVICE_ENABLE, msg);
+        }
+    }
+
+    /**
+     * Cancel recipe execution
+     * @param recipeId
+     */
+    public cancelRecipeExecution(recipeId: string) {
+        if (this.socket) {
+            this.socket.emit(IoEventTypes.RECIPE_CANCEL, { recipeId });
         }
     }
     //#endregion
@@ -739,6 +800,7 @@ export enum IoEventTypes {
     DEVICE_PROPERTY = 'device-property',
     DEVICE_VALUES = 'device-values',
     DEVICE_BROWSE = 'device-browse',
+    DEVICE_BROWSE_FOR_DEVICES = 'device-find-devices',
     DEVICE_NODE_ATTRIBUTE = 'device-node-attribute',
     DEVICE_WEBAPI_REQUEST = 'device-webapi-request',
     DEVICE_TAGS_REQUEST = 'device-tags-request',
@@ -755,7 +817,15 @@ export enum IoEventTypes {
     ALIVE = 'heartbeat',
     SCHEDULER_UPDATED = 'scheduler:updated',
     SCHEDULER_ACTIVE = 'scheduler:event-active',
-    SCHEDULER_REMAINING = 'scheduler:remaining-time'
+    SCHEDULER_REMAINING = 'scheduler:remaining-time',
+    RECIPE_DOWNLOAD_PROGRESS = 'recipe:download-progress',
+    RECIPE_DOWNLOAD_COMPLETE = 'recipe:download-complete',
+    RECIPE_DOWNLOAD_ERROR = 'recipe:download-error',
+    RECIPE_UPLOAD_PROGRESS = 'recipe:upload-progress',
+    RECIPE_UPLOAD_COMPLETE = 'recipe:upload-complete',
+    RECIPE_UPLOAD_ERROR = 'recipe:upload-error',
+    RECIPE_CANCEL = 'recipe:cancel-execution',
+    RECIPE_CANCELED = 'recipe:cancel-confirmed'
 }
 
 export const ScriptCommandEnum = {

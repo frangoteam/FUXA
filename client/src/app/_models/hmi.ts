@@ -1,5 +1,5 @@
 import { GridType } from 'angular-gridster2';
-import { Device, DeviceType, Tag } from './device';
+import { Device, DeviceType, ServerTagType, Tag } from './device';
 import { WidgetPropertyVariable } from '../_helpers/svg-utils';
 import { MapsLocation } from './maps';
 
@@ -122,11 +122,16 @@ export class NaviItem {
 }
 
 export class HeaderSettings {
+    static readonly DefaultHeight = 46;
+    static readonly DefaultButtonHeight = 36;
+
     title: string;
     alarms: NotificationModeType;
     infos: NotificationModeType;
     bkcolor = '#ffffff';
     fgcolor = '#000000';
+    height = HeaderSettings.DefaultHeight;
+    buttonHeight = HeaderSettings.DefaultButtonHeight;
     fontFamily: string;
     fontSize = 13;
     items: HeaderItem[];
@@ -145,6 +150,7 @@ export interface HeaderItem {
     fgcolor: string;
     marginLeft: number;
     marginRight: number;
+    height?: number;
     property: GaugeProperty;
     status: GaugeStatus;
     element: HTMLElement;
@@ -224,6 +230,29 @@ export class GaugeProperty {
     options: any;
     readonly: boolean;
     text: string;               // Text property (used by button)
+    icon?: string;              // Optional Material icon (used by button)
+    image?: string;             // Optional image resource (used by button)
+    buttonAction?: ButtonActionProperty;    // Optional toggle/press action (used by button)
+}
+
+export enum ButtonActionMode {
+    none = 'none',
+    toggle = 'toggle',
+    press = 'press',
+    set = 'set',
+}
+
+export interface ButtonActionProperty {
+    mode: ButtonActionMode;
+    offValue?: string;          // toggle
+    onValue?: string;           // toggle
+    pressValue?: string;        // press
+    releaseValue?: string;      // press
+    minHoldTime?: number;       // press, seconds (>0, max 3600)
+    setValue?: string;          // set
+    showPressed?: boolean;      // render the button as pressed while active
+    activeLabel?: string;       // optional label shown when the button state changes to active
+    inactiveLabel?: string;     // optional label shown when the button state changes to inactive
 }
 
 export interface PermissionRoles {
@@ -314,8 +343,10 @@ export enum GaugeActionsType {
     downup = 'shapes.action-downup',
     rotate = 'shapes.action-rotate',
     move = 'shapes.action-move',
+    moveByTags = 'shapes.action-moveByTags',
     monitor = 'shapes.action-monitor',
     refreshImage = 'shapes.action-refreshImage',
+    loadImage = 'shapes.action-loadImage',
     start = 'shapes.action-start',
     pause = 'shapes.action-pause',
     reset = 'shapes.action-reset',
@@ -349,6 +380,19 @@ export class GaugeActionMove {
     duration = 100;
 }
 
+export class GaugeActionMoveByTags {
+    axis: 'x' | 'y' = 'x';
+    valueMin = 0;
+    valueMax = 100;
+    positionMin = 0;
+    positionMax = 100;
+    duration = 100;
+}
+
+export class GaugeActionLoadImage {
+    url: '';
+}
+
 export class GaugePropertyColor {
     fill: string;
     stroke: string;
@@ -362,6 +406,7 @@ export class GaugeStatus {
 
 export class GaugeActionStatus {
     type: string;
+    animationType?: string;
     timer?: any = null;
     animr?: any = null;
     spool?: any;
@@ -617,7 +662,17 @@ export class Variable {
         this.name = name;
         this.device = device;
         if (device?.type === DeviceType.internal) {
-            this.value = '0';
+            const tag = device.tags?.[id];
+            const init = tag?.init;
+            const hasInit = init !== undefined && init !== null && init !== '';
+            if (tag?.type === ServerTagType.string) {
+                this.value = hasInit ? String(init) : '';
+            } else if (tag?.type === ServerTagType.boolean) {
+                const normalized = String(init).trim().toLowerCase();
+                this.value = hasInit && (normalized === 'true' || normalized === '1') ? '1' : '0';
+            } else {
+                this.value = hasInit ? String(parseFloat(init)) : '0';
+            }
         }
     }
 }
@@ -762,5 +817,6 @@ export interface VideoOptions {
     address: string;
     initImage?: string;
     showControls?: boolean;
+    loop?: boolean;
 }
 

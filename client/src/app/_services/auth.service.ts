@@ -1,6 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { BehaviorSubject, Observable } from 'rxjs';
+import { BehaviorSubject, of } from 'rxjs';
+import { catchError, map, switchMap, tap } from 'rxjs/operators';
 
 import { User, UserGroups } from '../_models/user';
 import { environment } from '../../environments/environment';
@@ -15,6 +16,7 @@ export class AuthService {
 	private endPointConfig: string = EndPointApi.getURL();
 	currentUser$ = new BehaviorSubject<UserProfile>(null);
 	private useRefreshCookieAuth = false;
+	private signOutInProgress = false;
 
 	constructor(
 		private http: HttpClient,
@@ -35,6 +37,7 @@ export class AuthService {
 				}
 			}
 		}
+		this.publishAccessToken(this.currentUser?.token);
 		this.currentUser$.next(this.currentUser);
 
 		if (this.useRefreshCookieAuth) {
@@ -58,34 +61,47 @@ export class AuthService {
 	}
 
 	signIn(username: string, password: string) {
-		return new Observable((observer) => {
-			if (environment.serverEnabled) {
-				let header = new HttpHeaders({ 'Content-Type': 'application/json' });
-				return this.http.post(this.endPointConfig + '/api/signin', { username: username, password: password }).subscribe((result: any) => {
-					if (result) {
-						this.currentUser = <UserProfile>result.data;
-						if (this.currentUser.info) {
-							this.currentUser.infoRoles = JSON.parse(this.currentUser.info)?.roles;
-						}
-						this.saveUserToken(this.currentUser);
-						this.currentUser$.next(this.currentUser);
-					}
-					observer.next(null);
-				}, err => {
-					console.error(err);
-					observer.error(err);
-				});
-			} else {
-				observer.next(null);
-			}
+		if (!environment.serverEnabled) {
+			return of(null);
+		}
+		const header = new HttpHeaders({
+			'Content-Type': 'application/json',
+			'Skip-Auth': 'true',
+			'Skip-Error': 'true'
 		});
+		return this.http.post(this.endPointConfig + '/api/signin', { username: username, password: password }, { headers: header }).pipe(
+			tap((result: any) => {
+				if (result) {
+					this.currentUser = <UserProfile>result.data;
+					if (this.currentUser.info) {
+						this.currentUser.infoRoles = JSON.parse(this.currentUser.info)?.roles;
+					}
+					this.saveUserToken(this.currentUser);
+					this.publishAccessToken(this.currentUser.token);
+					this.currentUser$.next(this.currentUser);
+				}
+			}),
+			switchMap(() => this.settings.refreshSettings().pipe(
+				map(() => null),
+				catchError(error => {
+					// Settings refresh should not turn a successful sign-in into a failed sign-in.
+					console.error('settings refresh after sign-in err: ' + error);
+					return of(null);
+				})
+			))
+		);
 
 	}
 
 	signOut() {
-		if (this.useRefreshCookieAuth && environment.serverEnabled) {
-			let header = new HttpHeaders({ 'Skip-Auth': 'true', 'Skip-Error': 'true' });
-			this.http.post(this.endPointConfig + '/api/signout', {}, { headers: header, withCredentials: true }).subscribe({
+		if (this.signOutInProgress) {
+			return;
+		}
+		this.signOutInProgress = true;
+		if (environment.serverEnabled) {
+			const header = new HttpHeaders({ 'Skip-Error': 'true' });
+			const withCredentials = this.useRefreshCookieAuth;
+			this.http.post(this.endPointConfig + '/api/signout', {}, { headers: header, withCredentials }).subscribe({
 				next: () => this.finalizeSignOut(),
 				error: () => this.finalizeSignOut()
 			});
@@ -106,6 +122,10 @@ export class AuthService {
 		return this.currentUser?.token;
 	}
 
+	private publishAccessToken(token: string = null) {
+		(window as any).fuxaAccessToken = token || null;
+	}
+
     isAdmin(): boolean {
         if (this.currentUser && UserGroups.ADMINMASK.indexOf(this.currentUser.groups) !== -1) {
             return true;
@@ -113,12 +133,25 @@ export class AuthService {
         return false;
     }
 
-	setNewToken(token: string) {
+	setNewToken(token: string, userData?: Partial<UserProfile>) {
 		if (!this.currentUser) {
 			return;
 		}
+		if (userData) {
+			this.currentUser.username = userData.username ?? this.currentUser.username;
+			this.currentUser.fullname = userData.fullname ?? this.currentUser.fullname;
+			this.currentUser.groups = userData.groups ?? this.currentUser.groups;
+			this.currentUser.info = userData.info ?? this.currentUser.info;
+			if (this.currentUser.info) {
+				this.currentUser.infoRoles = JSON.parse(this.currentUser.info)?.roles;
+			} else {
+				this.currentUser.infoRoles = null;
+			}
+		}
 		this.currentUser.token = token;
 		this.saveUserToken(this.currentUser);
+		this.publishAccessToken(token);
+		this.currentUser$.next(this.currentUser);
 	}
 
 	// to check by page refresh
@@ -145,11 +178,12 @@ export class AuthService {
 		const result = !!this.currentUser;
 		this.currentUser = null;
 		sessionStorage.removeItem('currentUser');
+		this.publishAccessToken(null);
 		this.currentUser$.next(this.currentUser);
 		return result;
 	}
 
-	private isGuestUser(user: UserProfile): boolean {
+	private isGuestUser(user: UserProfile = this.currentUser): boolean {
 		if (!user) {
 			return false;
 		}
@@ -162,7 +196,13 @@ export class AuthService {
 		return false;
 	}
 
+	isGuestOrAnonymousUser(): boolean {
+		return !!this.settings.getSettings()?.secureEnabled &&
+			(!this.currentUser || this.isGuestUser(this.currentUser));
+	}
+
 	private finalizeSignOut() {
+		this.signOutInProgress = false;
 		if (this.removeUser()) {
 			window.location.reload();
 		}
@@ -180,8 +220,8 @@ export class AuthService {
 						...(this.currentUser || {}),
 						username: result.data.username || this.currentUser?.username,
 						fullname: result.data.fullname || this.currentUser?.fullname,
-						groups: result.data.groups || this.currentUser?.groups,
-						info: result.data.info || this.currentUser?.info,
+						groups: result.data.groups ?? this.currentUser?.groups,
+						info: result.data.info ?? this.currentUser?.info,
 						token: result.data.token
 					};
 					if (refreshed.info) {
@@ -189,6 +229,7 @@ export class AuthService {
 					}
 					this.currentUser = refreshed;
 					this.saveUserToken(this.currentUser);
+					this.publishAccessToken(this.currentUser.token);
 					this.currentUser$.next(this.currentUser);
 				}
 			},
@@ -248,7 +289,9 @@ export class AuthService {
 		}
 		const contextPermission = settings.userRole ? context.permissionRoles : context.permission;
 		if (settings.userRole) {
-			if (userPermission && !contextPermission) {
+			// Role users may have no Groups bitmask. Honour the caller's
+			// default before reading permissions stripped by project filtering.
+			if (!contextPermission) {
 				return { show: forceUndefined, enabled: forceUndefined };
 			}
 		} else {

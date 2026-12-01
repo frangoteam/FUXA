@@ -9,6 +9,14 @@ const deviceUtils = require('../device-utils');
 
 const MAX_MIX_ITEM = 20;
 
+function _parseConnectionIndex(value) {
+    if (typeof value === 'string') {
+        if (!/^\d+$/.test(value.trim())) return NaN;
+        value = Number(value);
+    }
+    return Number.isSafeInteger(value) && value >= 0 ? value : NaN;
+}
+
 function S7client(_data, _logger, _events, _runtime) {
 
     var runtime = _runtime;
@@ -16,6 +24,9 @@ function S7client(_data, _logger, _events, _runtime) {
     var data = JSON.parse(JSON.stringify(_data));                   // Current Device data { id, name, tags, enabled, ... }
     var logger = _logger;               // Logger
     var s7client = new snap7.S7Client();// Client node-S7
+    if (!datatypes) {
+        datatypes = require('./datatypes')(s7client);
+    }
     var working = false;                // Working flag to manage overloading polling and connection
     var events = _events;               // Events to commit change to runtime
     var lastStatus = '';                // Last Device status
@@ -31,11 +42,14 @@ function S7client(_data, _logger, _events, _runtime) {
      */
     this.connect = function () {
         return new Promise(function (resolve, reject) {
-            if (data.property && data.property.rack >= 0 && data.property.slot >= 0) {
+            // rack/slot can be strings (e.g. after a CSV import), node-snap7 requires numbers
+            const rack = data.property ? _parseConnectionIndex(data.property.rack) : NaN;
+            const slot = data.property ? _parseConnectionIndex(data.property.slot) : NaN;
+            if (data.property && rack >= 0 && slot >= 0) {
                 try {
                     if (!s7client.Connected() && _checkWorking(true)) {
                         logger.info(`'${data.name}' try to connect ${data.property.address}`, true);
-                        s7client.ConnectTo(data.property.address, data.property.rack, data.property.slot, function (err) {
+                        s7client.ConnectTo(data.property.address, rack, slot, function (err) {
                             if (err) {
                                 logger.error(`'${data.name}' connect failed! ${err}`);
                                 _emitStatus('connect-error');
@@ -108,7 +122,15 @@ function S7client(_data, _logger, _events, _runtime) {
                 })
             }
             try {
-                const result = await Promise.all(readVarsfnc);
+                // Native reads may still be running after another read rejects.
+                // Settle the whole batch before disconnecting or starting a new poll.
+                const settled = await Promise.allSettled(readVarsfnc);
+                const failures = settled.filter(read => read.status === 'rejected');
+                if (failures.length) {
+                    const transportFailure = failures.find(read => read.reason && read.reason.connectionLost);
+                    throw (transportFailure || failures[0]).reason;
+                }
+                const result = settled.map(read => read.value);
                 _checkWorking(false);
                 if (result.length) {
                     let varsValueChanged = await _updateVarsValue(result);
@@ -128,6 +150,15 @@ function S7client(_data, _logger, _events, _runtime) {
                     logger.error(`'${data.name}' _readVars error! ${reason.stack}`);
                 } else {
                     logger.error(`'${data.name}' _readVars error! ${reason}`);
+                }
+                if (reason && reason.connectionLost) {
+                    try {
+                        s7client.Disconnect();
+                    } catch (err) {
+                        logger.error(`'${data.name}' disconnect after read error failed! ${err}`);
+                    }
+                    _emitStatus('connect-error');
+                    _clearVarsValue();
                 }
                 _checkWorking(false);
             };
@@ -228,16 +259,17 @@ function S7client(_data, _logger, _events, _runtime) {
         if (item) {
             value = await deviceUtils.tagRawCalculator(value, data.tags[sigid], runtime);
             item.value = value;
-            _writeVars([item], (item instanceof DbItem)).then(result => {
+            return _writeVars([item], (item instanceof DbItem)).then(result => {
                 logger.info(`'${data.name}' setValue(${sigid}, ${value})`, true, true);
+                return true;
             }, reason => {
                 if (reason && reason.stack) {
                     logger.error(`'${data.name}' _writeVars error! ${reason.stack}`);
                 } else {
                     logger.error(`'${data.name}' _writeVars error! ${reason}`);
                 }
+                return false;
             });
-            return true;
         }
         return false;
     }
@@ -348,7 +380,7 @@ function S7client(_data, _logger, _events, _runtime) {
                         type: items[itemidx].type,
                         daq: items[itemidx].daq,
                         changed: changed,
-                        tagref: items[itemidx]
+                        tagref: data.tags[items[itemidx].id] // <--- Passes full tag config including scaling
                     };
                     someval = true;
                 }
@@ -416,12 +448,7 @@ function S7client(_data, _logger, _events, _runtime) {
         if (check && working) {
             overloading++;
             logger.warn(`'${data.name}' working (connection || polling) overload! ${overloading}`);
-            // !The driver don't give the break connection
-            if (overloading >= 3) {
-                s7client.Disconnect();
-            } else {
-                return false;
-            }
+            return false;
         }
         working = check;
         overloading = 0;
@@ -451,7 +478,9 @@ function S7client(_data, _logger, _events, _runtime) {
             });
             s7client.DBRead(DBNr, offset, end - offset, (err, res) => {
                 if (err) {
-                    logger.error(`'${data.name}' ${err}: ${_getErr(err)}`, false);
+                    const reason = _getReadErr(err);
+                    logger.error(`'${data.name}' ${err}: ${reason}`, false);
+                    if (reason.connectionLost) return reject(reason);
                 } else {
                     vars.map(v => {
                         let value = null;
@@ -478,7 +507,7 @@ function S7client(_data, _logger, _events, _runtime) {
     var _readVars = function (vars) {
         return new Promise((resolve, reject) => {
             s7client.ReadMultiVars(vars, (err, res) => {
-                if (err) return _getErr(err);
+                if (err) return reject(_getReadErr(err));
                 let errs = [];
                 res = vars.map((v, i) => {
                     let value = null;
@@ -487,8 +516,7 @@ function S7client(_data, _logger, _events, _runtime) {
                     } else {
                         try {
                             if (v.type === 'BOOL') {
-                                // check the full byte and send all bit if there is a change
-                                value = datatypes['BYTE'].parser(res[i].Data);//, v.Start, -1);
+                                value = datatypes['BYTE'].parser(res[i].Data);
                             } else {
                                 value = datatypes[v.type].parser(res[i].Data);
                             }
@@ -525,7 +553,7 @@ function S7client(_data, _logger, _events, _runtime) {
             }
             let buffer = datatypes[v.type].formatter(v.value)
             s7client.DBWrite(DBNr, offset, end - offset, buffer, (err, res) => {
-                if (err) return _getErr(err);
+                if (err) return reject(_getErr(err));
                 resolve(changed);
             });
         });
@@ -549,11 +577,11 @@ function S7client(_data, _logger, _events, _runtime) {
             DBNumber: v.dbnum,
             Start: v.type === 'BOOL' ? v.Start * 8 + v.bit : v.Start,
             Amount: 1,
-            Data: datatypes[v.type].formatter(parseFloat(v.value))
+            Data: datatypes[v.type].formatter(v.type === 'BOOL' ? toBoolean(v.value) : parseFloat(v.value))
         }));
         return new Promise((resolve, reject) => {
             s7client.WriteMultiVars(toWrite, (err, res) => {
-                if (err) return _getErr(err);
+                if (err) return reject(_getErr(err));
                 let errs = [];
 
                 res = vars.map((v, i) => {
@@ -672,6 +700,14 @@ function S7client(_data, _logger, _events, _runtime) {
         if (Array.isArray(s7err)) return new Error('Errors: ' + s7err.join('; '));
         return new Error(s7client.ErrorText(s7err));
     }
+
+    var _getReadErr = function (s7err) {
+        const reason = _getErr(s7err);
+        // Snap7: TCP uses bits 0-15, ISO bits 16-19; client/S7 errors
+        // occupy the upper bits and do not by themselves invalidate a socket.
+        reason.connectionLost = Number.isInteger(s7err) && (s7err & 0x000FFFFF) !== 0;
+        return reason;
+    }
 }
 
 module.exports = {
@@ -679,12 +715,45 @@ module.exports = {
         // deviceCloseTimeout = settings.deviceCloseTimeout || 15000;
     },
     create: function (data, logger, events, manager, runtime) {
-        try { snap7 = require('node-snap7'); } catch { }
-        if (!snap7 && manager) { try { snap7 = manager.require('node-snap7'); } catch { } }
-        if (snap7) datatypes = require('./datatypes');
-        else return null;
+        // Optional pure-JS driver, selected per device (default stays 'snap7'):
+        //   property: { ..., driver: "nodes7", tsapLocal, tsapRemote, timeout }
+        if (String((data && data.property && data.property.driver) || '').toLowerCase() === 'nodes7') {
+            const nodes7Driver = require('./nodes7');
+            return nodes7Driver.create(data, logger, events, manager, runtime);
+        }
+        if (!loadSnap7Lib(manager)) return null;
         return new S7client(data, logger, events, runtime);
     }
+}
+
+function loadSnap7Lib(manager) {
+    if (!snap7) {
+        try { snap7 = require('node-snap7'); } catch { }
+        if (!snap7 && manager) { try { snap7 = manager.require('node-snap7'); } catch { } }
+    }
+    return !!snap7;
+}
+
+/**
+ * Value written to a BOOL tag, as true/false.
+ * parseFloat() cannot be used for BOOL: parseFloat(true) is NaN, which the formatter
+ * writes as 0, so writing `true` cleared the bit. Numbers and numeric strings behave
+ * as before (non-zero is true); 'true'/'on' and 'false'/'off' are also accepted.
+ */
+function toBoolean(value) {
+    if (typeof value === 'string') {
+        const text = value.trim().toLowerCase();
+        if (text === 'true' || text === 'on') {
+            return true;
+        }
+        if (text === 'false' || text === 'off') {
+            return false;
+        }
+        const number = parseFloat(text);
+        return !Number.isNaN(number) && number !== 0;
+    }
+    const number = Number(value);
+    return !Number.isNaN(number) && number !== 0;
 }
 
 function DbItem(dbnum) {

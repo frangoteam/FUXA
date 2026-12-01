@@ -1,12 +1,13 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, Observable } from 'rxjs';
+import { finalize, tap } from 'rxjs/operators';
 
 import { environment } from '../../environments/environment';
 import { TranslateService } from '@ngx-translate/core';
 import { EndPointApi } from '../_helpers/endpointapi';
 import { ToastrService } from 'ngx-toastr';
-import { AppSettings, DaqStore, SmtpSettings } from '../_models/settings';
+import { AppSettings, DaqStore, EditorSectionMessagesSettings, SmtpSettings } from '../_models/settings';
 
 @Injectable({
     providedIn: 'root'
@@ -15,6 +16,7 @@ export class SettingsService {
 
     private appSettings = new AppSettings();
     settings$ = new BehaviorSubject<AppSettings>(this.appSettings);
+    loaded$ = new BehaviorSubject<boolean>(!environment.serverEnabled);
     private endPointConfig: string = EndPointApi.getURL();
 
     private editModeLocked = false;
@@ -32,13 +34,20 @@ export class SettingsService {
 		this.fuxaLanguage.use('en');
         // to load saved settings
         if (environment.serverEnabled) {
-            this.http.get<any>(this.endPointConfig + '/api/settings').subscribe(result => {
-                this.setSettings(result);
-            }, error => {
-                console.error('settings.service err: ' + error);
+            this.refreshSettings().subscribe({
+                error: error => console.error('settings.service err: ' + error)
             });
         }
         // this.setLanguage(this.appSettings.language);
+    }
+
+    refreshSettings(): Observable<any> {
+        return this.http.get<any>(this.endPointConfig + '/api/settings').pipe(
+            tap(result => {
+                this.setSettings(result);
+            }),
+            finalize(() => this.loaded$.next(true))
+        );
     }
 
     getSettings() {
@@ -54,6 +63,16 @@ export class SettingsService {
         }
         if (settings.uiPort && settings.uiPort !== this.appSettings.uiPort) {
             this.appSettings.uiPort = settings.uiPort;
+            dirty = true;
+        }
+        if (settings.hideEditorOnboarding !== this.appSettings.hideEditorOnboarding) {
+            this.appSettings.hideEditorOnboarding = !!settings.hideEditorOnboarding;
+            dirty = true;
+        }
+        const nextEditorSectionMessages = new EditorSectionMessagesSettings(settings.editorSectionMessages);
+        if (nextEditorSectionMessages.hideDevicePluginsNotice !== this.appSettings.editorSectionMessages.hideDevicePluginsNotice ||
+            nextEditorSectionMessages.hideArMarkersNotice !== this.appSettings.editorSectionMessages.hideArMarkersNotice) {
+            this.appSettings.editorSectionMessages = nextEditorSectionMessages;
             dirty = true;
         }
         if (settings.secureEnabled !== this.appSettings.secureEnabled ||
@@ -78,6 +97,10 @@ export class SettingsService {
         }
         if (settings.broadcastAll !== this.appSettings.broadcastAll) {
             this.appSettings.broadcastAll = settings.broadcastAll;
+            dirty = true;
+        }
+        if (settings.lazyViewLoading !== this.appSettings.lazyViewLoading) {
+            this.appSettings.lazyViewLoading = settings.lazyViewLoading;
             dirty = true;
         }
         if (settings.smtp && !(settings.smtp.host === this.appSettings.smtp.host && settings.smtp.port === this.appSettings.smtp.port &&

@@ -206,14 +206,19 @@ function EthernetIPclient(_data, _logger, _events, _runtime) {
     this.setValue = async function (tagId, value) {
         if (data.tags[tagId]) {
             let valueToSend = await deviceUtils.tagRawCalculator(value, data.tags[tagId], runtime);
-            conn.writeItems([data.tags[tagId].address], [parseFloat(valueToSend)], (error) => {
-                if (error) {
-                    logger.error(`'${data.tags[tagId].name}' setValue error! ${error}`);
-                } else {
-                    logger.info(`'${data.tags[tagId].name}' setValue(${tagId}, ${valueToSend})`, true, true);
-                }
-            });
-            return true;
+            try {
+                await new Promise((resolve, reject) => {
+                    conn.writeItems([data.tags[tagId].address], [parseFloat(valueToSend)], (error) => {
+                        if (error) reject(error);
+                        else resolve();
+                    });
+                });
+                logger.info(`'${data.tags[tagId].name}' setValue(${tagId}, ${valueToSend})`, true, true);
+                return true;
+            } catch (error) {
+                logger.error(`'${data.tags[tagId].name}' setValue error! ${error}`);
+                return false;
+            }
         }
         return false;
     }
@@ -372,10 +377,15 @@ module.exports = {
     init: function (settings) {
     },
     create: function (data, logger, events, manager, runtime) {
-        // To use with plugin
-        try { EthernetIp = require('nodepccc'); } catch { }
-        if (!EthernetIp && manager) { try { EthernetIp = manager.require('nodepccc'); } catch { } }
-        if (!EthernetIp) return null;
+        if (!loadEthernetIpLib(manager)) return null;
         return new EthernetIPclient(data, logger, events, runtime);
     }
+}
+
+function loadEthernetIpLib(manager) {
+    if (!EthernetIp) {
+        try { EthernetIp = require('nodepccc'); } catch { }
+        if (!EthernetIp && manager) { try { EthernetIp = manager.require('nodepccc'); } catch { } }
+    }
+    return !!EthernetIp;
 }

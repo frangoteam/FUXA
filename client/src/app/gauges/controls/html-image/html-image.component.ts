@@ -40,11 +40,17 @@ export class HtmlImageComponent extends GaugeBaseComponent {
         anticlockwise: GaugeActionsType.anticlockwise,
         rotate: GaugeActionsType.rotate,
         move: GaugeActionsType.move,
+        moveByTags: GaugeActionsType.moveByTags,
         refreshImage: GaugeActionsType.refreshImage,
+        loadImage: GaugeActionsType.loadImage,
     };
 
     constructor() {
         super();
+    }
+
+    static getBackgroundElement(element: Element): Element {
+        return Array.from(element.children).find(child => child.tagName === 'rect');
     }
 
     static initElement(gaugeSettings: GaugeSettings, isview: boolean): HTMLElement {
@@ -100,7 +106,7 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                     image.style['height'] = '100%';
                     image.style['border'] = 'none';
                     if (gaugeSettings.property && gaugeSettings.property.address) {
-                        image.setAttribute('src', gaugeSettings.property.address);
+                        image.setAttribute('src', HtmlImageComponent.withSnapshotAuth(gaugeSettings.property.address));
                     }
                     svgImageContainer.appendChild(image);
                 }
@@ -133,7 +139,7 @@ export class HtmlImageComponent extends GaugeBaseComponent {
         }
         if (pro.actions && pro.actions.length) {
             pro.actions.forEach(act => {
-                res.push(act.variableId);
+                ShapesComponent.addActionSignals(res, act);
             });
         }
         pro.varsToBind?.forEach((varToBind: WidgetPropertyVariable) => {
@@ -163,7 +169,7 @@ export class HtmlImageComponent extends GaugeBaseComponent {
         if (sig.value && ga.property.actions) {
             ga.property.actions.forEach(act => {
                 //process refresh image only
-                if (act.variableId === sig.id && this.actionsType[act.type] === GaugeActionsType.refreshImage) {
+                if (act.variableId === sig.id && this.actionsType[act.type] === this.actionsType.refreshImage) {
                     this.actionRefreshImage(act, svgele, sig, gaugeStatus);
                     return;
                 }
@@ -207,15 +213,19 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                     // check actions
                     if (ga.property.actions) {
                         ga.property.actions.forEach(act => {
-                            if (act.variableId === sig.id) {
-                                ShapesComponent.processAction(act, svgele, value, gaugeStatus, propertyColor);
+                            if (ShapesComponent.isActionSignal(act, sig.id)) {
+                                if (this.actionsType[act.type] === this.actionsType.loadImage) {
+                                    HtmlImageComponent.actionLoadImage(act, svgele, value);
+                                } else {
+                                    ShapesComponent.processAction(act, svgele, value, gaugeStatus, propertyColor, sig.id);
+                                }
                             }
                         });
                     }
                     // check widget
                     if (ga.property.type === HtmlImageComponent.propertyWidgetType && ga.property.scriptContent && ga.property.varsToBind?.length) {
                         const scriptContent = ga.property.scriptContent;
-                        if (window[scriptContent.moduleId]['putValue']) {
+                        if (window[scriptContent.moduleId]?.['putValue']) {
                             const widgetVar = <WidgetPropertyVariable>ga.property.varsToBind?.find((varToBind: WidgetPropertyVariable) => varToBind.variableId === sig.id);
                             if (widgetVar) {
                                 window[scriptContent.moduleId]['putValue'](widgetVar.name, sig.value);
@@ -232,8 +242,12 @@ export class HtmlImageComponent extends GaugeBaseComponent {
     static bindEvents(ga: GaugeSettings, callback?: any): Event {
         if (ga.property.type === HtmlImageComponent.propertyWidgetType && ga.property.scriptContent && ga.property.varsToBind?.length) {
             const scriptContent = ga.property.scriptContent;
-            if (window[scriptContent.moduleId]?.['postValue']) {
-                window[scriptContent.moduleId]['postValue'] = (varName, value) => {
+            const widgetModule = window[scriptContent.moduleId];
+            if (!widgetModule) {
+                console.error(`Module (${scriptContent.moduleId}) not found!`);
+            } else if (widgetModule['postValue']) {
+                // postValue is optional: display-only widgets define just putValue
+                widgetModule['postValue'] = (varName, value) => {
                     const widgetVar = <WidgetPropertyVariable>ga.property.varsToBind?.find((varToBind: WidgetPropertyVariable) => varToBind.name === varName);
                     if (widgetVar) {
                         let event = new Event();
@@ -246,8 +260,6 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                         console.error(`Variable name (${varName}) not found!`);
                     }
                 };
-            } else {
-                console.error(`Module (${scriptContent.moduleId}) or postValue function not found!`);
             }
         }
         return null;
@@ -261,7 +273,52 @@ export class HtmlImageComponent extends GaugeBaseComponent {
         let element = SVG.adopt(svgele.node);
         let img = Utils.searchTreeTagName(element.node, 'IMG');
         if (img) {
-            img.setAttribute('src', `/snapshots${sig.value}?${new Date().getTime()}`);
+            img.setAttribute('src', HtmlImageComponent.withSnapshotAuth(`${EndPointApi.getBasePath()}/snapshots${sig.value}`));
+        }
+    }
+
+    static actionLoadImage(act: GaugeAction, svgele: any, value: number) {
+        const actionValue = GaugeBaseComponent.checkBitmask(act.bitmask, value);
+        const url = act.options?.url;
+        if (!url || act.range.min > actionValue || act.range.max < actionValue) {
+            return;
+        }
+        let element = SVG.adopt(svgele.node);
+        let img = Utils.searchTreeTagName(element.node, 'IMG');
+        if (!img) {
+            return;
+        }
+        if (img.getAttribute('data-load-image-url') !== url) {
+            img.setAttribute('src', HtmlImageComponent.withSnapshotAuth(url));
+            img.setAttribute('data-load-image-url', url);
+        }
+    }
+
+    private static withSnapshotAuth(src: string): string {
+        if (!src || !src.startsWith(`${EndPointApi.getBasePath()}/snapshots`)) {
+            return src;
+        }
+
+        const [path, query] = src.split('?');
+        const params = new URLSearchParams(query);
+        params.delete('t');
+        params.delete('token');
+
+        const token = (window as any).fuxaAccessToken || HtmlImageComponent.getStoredAccessToken();
+        if (token) {
+            params.set('token', token);
+        }
+        params.set('t', new Date().getTime().toString());
+
+        return `${path}?${params.toString()}`;
+    }
+
+    private static getStoredAccessToken(): string {
+        try {
+            const currentUser = JSON.parse(sessionStorage.getItem('currentUser'));
+            return currentUser?.token || null;
+        } catch {
+            return null;
         }
     }
 }

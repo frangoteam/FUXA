@@ -3,6 +3,7 @@ import { Hmi } from './hmi';
 import { Chart } from './chart';
 import { Graph } from './graph';
 import { Alarm } from './alarm';
+import { Recipe } from './recipe';
 import { Notification } from './notification';
 import { Languages, LanguageText } from './language';
 import { Utils } from '../_helpers/utils';
@@ -10,6 +11,7 @@ import { Script } from './script';
 import { Report } from './report';
 import { MapsLocation } from './maps';
 import { ClientAccess } from './client-access';
+import { ArSettings } from './ar';
 
 export class ProjectData {
     version = '1.01';
@@ -27,6 +29,8 @@ export class ProjectData {
     graphs: Graph[] = [];
     /** Alarms, Tags, logic, level, colors, etc.  */
     alarms: Alarm[] = [];
+    /** Recipe templates, Tags, default values, etc. */
+    recipes: Recipe[] = [];
     /** Notifications  */
     notifications: Notification[] = [];
     /** Scripts */
@@ -43,6 +47,8 @@ export class ProjectData {
     mapsLocations: MapsLocation[] = [];
     /** ClientAccess */
     clientAccess = new ClientAccess();
+    /** Browser AR marker to view/card mappings */
+    ar?: ArSettings = new ArSettings();
 }
 
 export enum ProjectDataCmdType {
@@ -59,6 +65,8 @@ export enum ProjectDataCmdType {
     DelText = 'del-text',
     SetAlarm = 'set-alarm',
     DelAlarm = 'del-alarm',
+    SetRecipe = 'set-recipe',
+    DelRecipe = 'del-recipe',
     SetNotification = 'set-notification',
     DelNotification = 'del-notification',
     SetScript = 'set-script',
@@ -67,6 +75,8 @@ export enum ProjectDataCmdType {
     DelReport = 'del-report',
     SetMapsLocation = 'set-maps-location',
     DelMapsLocation = 'del-maps-location',
+    SetArMarker = 'set-ar-marker',
+    DelArMarker = 'del-ar-marker',
 }
 
 

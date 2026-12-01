@@ -19,7 +19,7 @@ export class ShapesComponent extends GaugeBaseComponent {
 
     static actionsType = { hide: GaugeActionsType.hide, show: GaugeActionsType.show, blink: GaugeActionsType.blink, stop: GaugeActionsType.stop,
                         clockwise: GaugeActionsType.clockwise, anticlockwise: GaugeActionsType.anticlockwise, rotate : GaugeActionsType.rotate,
-                        move: GaugeActionsType.move };
+                        move: GaugeActionsType.move, moveByTags: GaugeActionsType.moveByTags };
 
     constructor() {
         super();
@@ -36,7 +36,7 @@ export class ShapesComponent extends GaugeBaseComponent {
         }
         if (pro.actions && pro.actions.length) {
             pro.actions.forEach(act => {
-                res.push(act.variableId);
+                ShapesComponent.addActionSignals(res, act);
             });
         }
         return res;
@@ -86,8 +86,8 @@ export class ShapesComponent extends GaugeBaseComponent {
                     // check actions
                     if (ga.property.actions) {
                         ga.property.actions.forEach(act => {
-                            if (act.variableId === sig.id) {
-                                ShapesComponent.processAction(act, svgele, value, gaugeStatus, propertyColor);
+                            if (ShapesComponent.isActionSignal(act, sig.id)) {
+                                ShapesComponent.processAction(act, svgele, value, gaugeStatus, propertyColor, sig.id);
                             }
                         });
                     }
@@ -98,7 +98,7 @@ export class ShapesComponent extends GaugeBaseComponent {
         }
     }
 
-    static processAction(act: GaugeAction, svgele: any, value: any, gaugeStatus: GaugeStatus, propertyColor?: GaugePropertyColor) {
+    static processAction(act: GaugeAction, svgele: any, value: any, gaugeStatus: GaugeStatus, propertyColor?: GaugePropertyColor, signalId?: string) {
         let actValue = GaugeBaseComponent.checkBitmask(act.bitmask, value);
         if (this.actionsType[act.type] === this.actionsType.hide) {
             if (act.range.min <= actValue && act.range.max >= actValue) {
@@ -118,6 +118,8 @@ export class ShapesComponent extends GaugeBaseComponent {
             ShapesComponent.rotateShape(act, svgele, actValue);
         } else if (ShapesComponent.actionsType[act.type] === ShapesComponent.actionsType.move) {
             ShapesComponent.moveShape(act, svgele, actValue);
+        } else if (ShapesComponent.actionsType[act.type] === ShapesComponent.actionsType.moveByTags) {
+            ShapesComponent.moveShapeByTags(act, svgele, value, signalId, gaugeStatus);
         } else {
             if (act.range.min <= actValue && act.range.max >= actValue) {
                 var element = SVG.adopt(svgele.node);
@@ -127,7 +129,7 @@ export class ShapesComponent extends GaugeBaseComponent {
     }
 
     static runMyAction(element, type, gaugeStatus: GaugeStatus) {
-        if (gaugeStatus.actionRef && gaugeStatus.actionRef.type === type) {
+        if (gaugeStatus.actionRef?.animr && gaugeStatus.actionRef.animationType === type) {
             return;
         }
         if (element.timeline) {
@@ -137,22 +139,32 @@ export class ShapesComponent extends GaugeBaseComponent {
             gaugeStatus.actionRef?.animr.unschedule();
         }
         if (ShapesComponent.actionsType[type] === ShapesComponent.actionsType.clockwise) {
-            gaugeStatus.actionRef = ShapesComponent.startRotateAnimationShape(element, type, 360);
+            ShapesComponent.setRotateAnimation(gaugeStatus, ShapesComponent.startRotateAnimationShape(element, type, 360));
         } else if (ShapesComponent.actionsType[type] === ShapesComponent.actionsType.anticlockwise) {
-            gaugeStatus.actionRef = ShapesComponent.startRotateAnimationShape(element, type, -360);
+            ShapesComponent.setRotateAnimation(gaugeStatus, ShapesComponent.startRotateAnimationShape(element, type, -360));
         } else if (ShapesComponent.actionsType[type] === ShapesComponent.actionsType.stop) {
             ShapesComponent.stopAnimationShape(gaugeStatus, type);
         }
     }
 
+    static setRotateAnimation(gaugeStatus: GaugeStatus, animation: GaugeActionStatus) {
+        const actionRef = gaugeStatus.actionRef || new GaugeActionStatus(animation.type);
+        actionRef.type = animation.type;
+        actionRef.animationType = animation.type;
+        actionRef.animr = animation.animr;
+        gaugeStatus.actionRef = actionRef;
+    }
+
     static startRotateAnimationShape(element: any, type: string, angle: number): GaugeActionStatus {
-        return <GaugeActionStatus>{ type: type, animr: element.animate(3000).ease('-').rotate(angle).loop() };
+        return <GaugeActionStatus>{ type: type, animationType: type, animr: element.animate(3000).ease('-').rotate(angle).loop() };
     }
 
     static stopAnimationShape(gaugeStatus: GaugeStatus, type: string) {
         if (gaugeStatus.actionRef) {
             ShapesComponent.clearAnimationTimer(gaugeStatus.actionRef);
             gaugeStatus.actionRef.type = type;
+            gaugeStatus.actionRef.animationType = type;
+            gaugeStatus.actionRef.animr = null;
         }
     }
 
@@ -165,15 +177,18 @@ export class ShapesComponent extends GaugeBaseComponent {
             }
             let angleRange = act.options.maxAngle - act.options.minAngle;
 
-            // Calculate rotation based on defined ranges and actual value
-            let rotation = valRange > 0 ? act.options.minAngle + (actValue * angleRange / valRange) : 0;
+            // Calculate rotation based on defined ranges and actual value.
+            // Use the offset from range.min so non-zero minima interpolate correctly.
+            let relValue = actValue - act.range.min;
+            let rotation = valRange > 0 ? act.options.minAngle + (relValue * angleRange / valRange) : 0;
 
-            // Don't allow rotation angle to exceed configured range
-            if(rotation > act.options.maxAngle) {
-                rotation = act.options.maxAngle;
-            }
-            else if(rotation < act.options.minAngle){
-                rotation = act.options.minAngle;
+            // Don't allow rotation angle to exceed configured range (minAngle may be greater than maxAngle for CCW)
+            let lowAngle = Math.min(act.options.minAngle, act.options.maxAngle);
+            let highAngle = Math.max(act.options.minAngle, act.options.maxAngle);
+            if (rotation > highAngle) {
+                rotation = highAngle;
+            } else if (rotation < lowAngle) {
+                rotation = lowAngle;
             }
             element.animate(200).ease('-').transform({
                 rotate: rotation,
@@ -186,5 +201,79 @@ export class ShapesComponent extends GaugeBaseComponent {
         if (act.range.min <= actValue && act.range.max >= actValue) {
             element.animate(act.options.duration || 500).ease('-').move(act.options.toX, act.options.toY);
         }
+    }
+
+    static addActionSignals(res: string[], act: GaugeAction) {
+        if (act.variableId) {
+            res.push(act.variableId);
+        }
+    }
+
+    static isActionSignal(act: GaugeAction, signalId: string): boolean {
+        return act.variableId === signalId;
+    }
+
+    static moveShapeByTags(act: GaugeAction, svgele: any, value: any, signalId: string, gaugeStatus: GaugeStatus) {
+        let element = SVG.adopt(svgele.node);
+        const current = ShapesComponent.getElementPosition(element);
+        let targetX = current.x;
+        let targetY = current.y;
+
+        if (act.options?.axis === 'x') {
+            targetX = ShapesComponent.getScaledMoveTagValue(
+                act.variableId,
+                signalId,
+                value,
+                gaugeStatus,
+                current.x,
+                act.options.valueMin,
+                act.options.valueMax,
+                act.options.positionMin,
+                act.options.positionMax
+            );
+        } else {
+            targetY = ShapesComponent.getScaledMoveTagValue(
+                act.variableId,
+                signalId,
+                value,
+                gaugeStatus,
+                current.y,
+                act.options.valueMin,
+                act.options.valueMax,
+                act.options.positionMin,
+                act.options.positionMax
+            );
+        }
+        element.animate(act.options?.duration || 500).ease('-').move(targetX, targetY);
+    }
+
+    private static getScaledMoveTagValue(variableId: string, signalId: string, value: any, gaugeStatus: GaugeStatus, fallback: number,
+                                        valueMin: any, valueMax: any, positionMin: any, positionMax: any): number {
+        const rawValue = variableId === signalId ? value : gaugeStatus.variablesValue[variableId];
+        const tagValue = parseFloat(rawValue);
+        const tagMin = parseFloat(valueMin);
+        const tagMax = parseFloat(valueMax);
+        const pixelMin = parseFloat(positionMin);
+        const pixelMax = parseFloat(positionMax);
+        if ([tagValue, tagMin, tagMax, pixelMin, pixelMax].some(item => Number.isNaN(item))) {
+            return fallback;
+        }
+        if (tagMax === tagMin) {
+            return pixelMin;
+        }
+
+        const lower = Math.min(tagMin, tagMax);
+        const upper = Math.max(tagMin, tagMax);
+        const clampedValue = Math.min(Math.max(tagValue, lower), upper);
+        const ratio = (clampedValue - tagMin) / (tagMax - tagMin);
+        return pixelMin + (ratio * (pixelMax - pixelMin));
+    }
+
+    private static getElementPosition(element: any): { x: number, y: number } {
+        if (typeof element.x === 'function' && typeof element.y === 'function') {
+            return { x: element.x(), y: element.y() };
+        }
+        const box = element.bbox();
+        return { x: box.x, y: box.y };
     }
 }

@@ -6,8 +6,13 @@ module.exports = function(RED) {
 
         this.on('input', async function(msg) {
             try {
-                var deviceName = config.deviceName || msg.deviceName;
-                var property = config.property || msg.property;
+                if (!fuxa || typeof fuxa.setDeviceProperty !== 'function') {
+                    node.error('FUXA setDeviceProperty not available', msg);
+                    return;
+                }
+
+                var deviceName = msg.deviceName || config.deviceName;
+                var property = msg.property || config.property;
                 var value = config.value;
                 if (msg.value !== undefined) value = msg.value;
 

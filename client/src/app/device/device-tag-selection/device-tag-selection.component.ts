@@ -156,7 +156,7 @@ export class DeviceTagSelectionComponent implements OnInit, AfterViewInit, OnDes
             this.tagPropertyService.editTagPropertyInternal(device, newTag, true).subscribe(result => {
                 this.loadDevicesTags(newTag, device.name);
             });
-        } else if (device.type === DeviceType.EthernetIP) {
+        } else if (device.type === DeviceType.EthernetIP || device.type === DeviceType.OmronEthernetIP) {
             this.tagPropertyService.editTagPropertyEthernetIp(device, newTag, true).subscribe(result => {
                 this.loadDevicesTags(newTag, device.name);
             });
@@ -178,6 +178,10 @@ export class DeviceTagSelectionComponent implements OnInit, AfterViewInit, OnDes
             });
         } else if (device.type === DeviceType.REDIS) {
             this.tagPropertyService.editTagPropertyRedis(device, newTag, true).subscribe(_ => {
+                this.loadDevicesTags(newTag, device.name);
+            });
+        } else if (device.type === DeviceType.SNMP) {
+            this.tagPropertyService.editTagPropertySnmp(device, newTag, true).subscribe(_ => {
                 this.loadDevicesTags(newTag, device.name);
             });
         }

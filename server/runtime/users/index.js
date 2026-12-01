@@ -69,10 +69,13 @@ function getUsers(user) {
 function setUsers(query) {
     return new Promise(function (resolve, reject) {
         if (query.username) {
-            usrstorage.setUser(query.username, query.fullname, query.password, query.groups, query.info).then(() => {
+            const groups = settings.userRole && (query.groups === null || query.groups === undefined)
+                ? 0
+                : query.groups;
+            usrstorage.setUser(query.username, query.fullname, query.password, groups, query.info).then(() => {
                 resolve();
                 const info = JSON.parse(query.info);
-                usersMap.set(query.username, { info: info, groups: query.groups });
+                usersMap.set(query.username, { info: info, groups: groups });
             }).catch(function (err) {
                 logger.error(`users.usrstorage-set-users failed! ${err}`);
                 reject(err);
@@ -90,6 +93,7 @@ function removeUsers(username) {
     return new Promise(function (resolve, reject) {
         if (username) {
             usrstorage.removeUser(username).then(() => {
+                usersMap.delete(username);
                 resolve();
             }).catch(function (err) {
                 logger.error(`users.usrstorage-remove-users failed! ${err}`);
@@ -144,6 +148,17 @@ function removeRoles(roles) {
     return new Promise(function (resolve, reject) {
         if (roles && roles.length) {
             usrstorage.removeRoles(roles).then(() => {
+                const roleIds = new Set(roles.map(role => role.id));
+                for (const [username, user] of usersMap) {
+                    if (Array.isArray(user.info?.roles)) {
+                        usersMap.set(username, {
+                            info: Object.assign({}, user.info, {
+                                roles: user.info.roles.filter(roleId => !roleIds.has(roleId))
+                            }),
+                            groups: user.groups
+                        });
+                    }
+                }
                 resolve();
             }).catch(function (err) {
                 logger.error(`users.usrstorage-remove-role failed! ${err}`);

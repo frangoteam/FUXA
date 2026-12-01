@@ -20,6 +20,7 @@ var scriptsApi = require('./scripts');
 var resourcesApi = require('./resources');
 var daqApi = require('./daq');
 var schedulerApi = require('./scheduler');
+var recipesApi = require('./recipes');
 var commandApi = require('./command');
 const reports = require('../dist/reports.service');
 const reportsApi = new reports.ReportsApiService();
@@ -50,6 +51,23 @@ function init(_server, _runtime) {
             apiApp.use(bodyParser.urlencoded({limit:maxApiRequestSize, extended: true}));
             authJwt.init(runtime.settings.secureEnabled, runtime.settings.secretCode, runtime.settings.tokenExpiresIn);
             const authMiddleware = verifyApiOrToken(runtime);
+
+            const authLimiter = rateLimit({
+                windowMs: runtime.settings.authRateLimitWindowMs || 5 * 60 * 1000,
+                max: runtime.settings.authRateLimitMax || 100,
+                skip: (req) => req.path !== '/api/signin' && req.path !== '/api/refresh'
+            });
+
+            const limiter = rateLimit({
+                windowMs: runtime.settings.apiRateLimitWindowMs || 5 * 60 * 1000,
+                max: runtime.settings.apiRateLimitMax || 1000,
+                skip: (req) => req.path === '/api/version'
+            });
+
+            // Apply before route handlers so sub-routers are covered too.
+            apiApp.use(authLimiter);
+            apiApp.use(limiter);
+
             prjApi.init(runtime, authMiddleware, verifyGroups);
             apiApp.use(prjApi.app());
             usersApi.init(runtime, authMiddleware, verifyGroups);
@@ -66,6 +84,8 @@ function init(_server, _runtime) {
             apiApp.use(daqApi.app());
             schedulerApi.init(runtime, authMiddleware, verifyGroups);
             apiApp.use(schedulerApi.app());
+            recipesApi.init(runtime, authMiddleware, verifyGroups);
+            apiApp.use(recipesApi.app());
             scriptsApi.init(runtime, authMiddleware, verifyGroups);
             apiApp.use(scriptsApi.app());
             resourcesApi.init(runtime, authMiddleware, verifyGroups);
@@ -76,16 +96,6 @@ function init(_server, _runtime) {
             apiApp.use(reportsApi.app());
             apiKeysApi.init(runtime, authMiddleware, verifyGroups);
             apiApp.use(apiKeysApi.app());
-
-            const limiter = rateLimit({
-                windowMs: 5 * 60 * 1000, // 5 minutes
-                max: 100, // limit each IP to 100 requests per windowMs
-                // Keep lightweight health/version checks unthrottled
-                skip: (req) => req.path === '/api/version'
-            });
-
-            //  apply to all requests
-            apiApp.use(limiter);
 
             apiApp.use((err, req, res, next) => {
                 if (err?.type === 'entity.too.large') {
@@ -106,19 +116,12 @@ function init(_server, _runtime) {
             /**
              * GET Server setting data
              */
-            apiApp.get('/api/settings', function (req, res) {
+            apiApp.get('/api/settings', authMiddleware, function (req, res) {
                 if (runtime.settings) {
-                    let tosend = JSON.parse(JSON.stringify(runtime.settings));
-                    delete tosend.secretCode;
-                    if (tosend.smtp) {
-                        delete tosend.smtp.password;
-                    }
-                    if (tosend.daqstore?.credentials) {
-                        delete tosend.daqstore.credentials;
-                    }
-                    if (tosend.auth) {
-                        delete tosend.auth;
-                    }
+                    const permission = verifyGroups(req);
+                    const tosend = authJwt.haveAdminPermission(permission)
+                        ? getSanitizedSettings(runtime.settings)
+                        : getPublicSettings(runtime.settings);
                     // res.header("Access-Control-Allow-Origin", "*");
                     // res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept");
                     res.json(tosend);
@@ -151,6 +154,10 @@ function init(_server, _runtime) {
                     }
                     if (!req.body.secretCode && runtime.settings.secretCode) {
                         req.body.secretCode = runtime.settings.secretCode;
+                    }
+                    if (req.body.secureEnabled && !req.body.secretCode) {
+                        req.body.secretCode = utils.generateSecretCode();
+                        runtime.logger.warn('Generated random JWT secret because secureEnabled=true and no secretCode was provided.');
                     }
                     preserveAuthSettings(req.body, runtime.settings);
                     const prevAuth = {
@@ -237,7 +244,7 @@ function init(_server, _runtime) {
             /**
              * GET Heartbeat to check token
              */
-            apiApp.post('/api/heartbeat', authMiddleware, function (req, res) {
+            apiApp.post('/api/heartbeat', authMiddleware, async function (req, res) {
 
                 if (!runtime.settings.secureEnabled) {
                     return res.end();
@@ -252,10 +259,17 @@ function init(_server, _runtime) {
                         });
                     }
 
+                    const currentUser = await getCurrentTokenUser(req);
+                    if (!currentUser) {
+                        return res.status(401).json({ error: 'unauthorized_error', message: 'Unauthorized!' });
+                    }
+
+                    req.userGroups = currentUser.groups;
                     const token = authJwt.getNewTokenFromRequest(req);
                     return res.status(200).json({
                         message: 'tokenRefresh',
-                        token
+                        token,
+                        data: currentUser
                     });
                 }
 
@@ -287,12 +301,71 @@ function preserveAuthSettings(incomingSettings, currentSettings) {
     return incomingSettings;
 }
 
+function getPublicSettings(settings) {
+    const tosend = getSanitizedSettings(settings);
+    if (tosend.smtp) {
+        delete tosend.smtp.host;
+        delete tosend.smtp.port;
+        delete tosend.smtp.username;
+    }
+    if (tosend.daqstore) {
+        delete tosend.daqstore.url;
+        delete tosend.daqstore.host;
+        delete tosend.daqstore.configurationString;
+    }
+    return tosend;
+}
+
+function getSanitizedSettings(settings) {
+    const tosend = JSON.parse(JSON.stringify(settings));
+    delete tosend.secretCode;
+    // TLS options may contain private key and certificate material.
+    delete tosend.https;
+    // Authentication provider settings may contain the AD service account password.
+    delete tosend.auth;
+    if (tosend.smtp) {
+        delete tosend.smtp.password;
+    }
+    if (tosend.daqstore?.credentials) {
+        delete tosend.daqstore.credentials;
+    }
+    return tosend;
+}
+
 function mergeUserSettings(settings) {
     if (settings.language) {
         runtime.settings.language = settings.language;
     }
+    if (!utils.isNullOrUndefined(settings.hideEditorOnboarding)) {
+        runtime.settings.hideEditorOnboarding = settings.hideEditorOnboarding;
+    }
+    if (settings.editorSectionMessages) {
+        runtime.settings.editorSectionMessages = Object.assign(
+            {},
+            runtime.settings.editorSectionMessages || {},
+            settings.editorSectionMessages
+        );
+    }
     runtime.settings.broadcastAll = settings.broadcastAll;
+    if (!utils.isNullOrUndefined(settings.lazyViewLoading)) {
+        runtime.settings.lazyViewLoading = settings.lazyViewLoading;
+    }
+    if (!utils.isNullOrUndefined(settings.apiRateLimitWindowMs)) {
+        runtime.settings.apiRateLimitWindowMs = settings.apiRateLimitWindowMs;
+    }
+    if (!utils.isNullOrUndefined(settings.apiRateLimitMax)) {
+        runtime.settings.apiRateLimitMax = settings.apiRateLimitMax;
+    }
+    if (!utils.isNullOrUndefined(settings.authRateLimitWindowMs)) {
+        runtime.settings.authRateLimitWindowMs = settings.authRateLimitWindowMs;
+    }
+    if (!utils.isNullOrUndefined(settings.authRateLimitMax)) {
+        runtime.settings.authRateLimitMax = settings.authRateLimitMax;
+    }
     runtime.settings.secureEnabled = settings.secureEnabled;
+    if (!utils.isNullOrUndefined(settings.secureOnlyEditor)) {
+        runtime.settings.secureOnlyEditor = settings.secureOnlyEditor;
+    }
     runtime.settings.logFull = settings.logFull;
     runtime.settings.userRole = settings.userRole;
     runtime.settings.nodeRedEnabled = settings.nodeRedEnabled;
@@ -334,6 +407,28 @@ function mergeUserSettings(settings) {
     }
 }
 
+async function getCurrentTokenUser(req) {
+    if (!req.isAuthenticated || authJwt.isGuestUser(req.userId, req.userGroups)) {
+        return null;
+    }
+
+    try {
+        const users = await runtime.users.getUsers({ username: req.userId });
+        if (users && users.length && (!utils.isNullOrUndefined(users[0].groups) || runtime.settings.userRole)) {
+            return {
+                username: users[0].username,
+                fullname: users[0].fullname,
+                groups: utils.isNullOrUndefined(users[0].groups) ? 0 : users[0].groups,
+                info: users[0].info
+            };
+        }
+    } catch (err) {
+        runtime.logger.error(`api heartbeat: user lookup failed ${err}`);
+    }
+
+    return null;
+}
+
 function verifyGroups(req) {
     if (runtime.settings && runtime.settings.secureEnabled) {
         if (req.apiKey) {
@@ -343,19 +438,23 @@ function verifyGroups(req) {
             return (runtime.settings.userRole) ? null : 0;
         }
         const userInfo = runtime.users.getUserCache(req.userId);
-        if (runtime.settings.userRole && req.userId !== 'admin') {
-            if (userInfo) {
-                return userInfo;
-            }
-            // Keep role-mode authorization functional for external providers
-            return {
-                groups: req.userGroups,
-                info: {
-                    roles: Array.isArray(req.userRoles) ? req.userRoles : []
+        if (!userInfo && req.isAuthenticated && !authJwt.isGuestUser(req.userId, req.userGroups)) {
+            if (req.userSource) {
+                // External identities (ex. AD) are not in the local users: authorize with the signed token claims
+                if (runtime.settings.userRole && req.userId !== 'admin') {
+                    return {
+                        groups: req.userGroups,
+                        info: {
+                            roles: Array.isArray(req.userRoles) ? req.userRoles : []
+                        }
+                    };
                 }
-            };
+                return req.userGroups;
+            }
+            // Local user removed after the token was issued
+            return null;
         }
-        return userInfo ? userInfo.groups : req.userGroups;
+        return (runtime.settings.userRole && req.userId !== 'admin') ? userInfo : userInfo ? userInfo.groups : req.userGroups;
     } else {
         return authJwt.adminGroups[0];
     }
@@ -374,5 +473,7 @@ module.exports = {
 
     get apiApp() { return apiApp; },
     get server() { return server; },
-    get authJwt() { return authJwt; }
+    get authJwt() { return authJwt; },
+    _getPublicSettings: getPublicSettings,
+    _getSanitizedSettings: getSanitizedSettings
 };

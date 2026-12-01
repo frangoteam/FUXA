@@ -29,11 +29,12 @@ import { HtmlButtonComponent } from '../gauges/controls/html-button/html-button.
 import { User } from '../_models/user';
 import { UserInfo } from '../users/user-edit/user-edit.component';
 import { Intervals } from '../_helpers/intervals';
-import { Script, ScriptMode } from '../_models/script';
+import { Script, ScriptMode, ScriptSchedulingMode } from '../_models/script';
 import { ScriptService } from '../_services/script.service';
 // declare var panzoom: any;
 
 import { ToastrService } from 'ngx-toastr';
+import { TranslateService } from '@ngx-translate/core';
 import { LanguageService, LanguageConfiguration } from '../_services/language.service';
 import { Language } from '../_models/language';
 
@@ -79,9 +80,12 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     private subscriptionAlarmsStatus: Subscription;
     private subscriptiongoTo: Subscription;
     private subscriptionOpen: Subscription;
+    private subscriptionWriteUnauthorized: Subscription;
+    private loginDialogRef: MatDialogRef<LoginComponent> = null;
     private destroy$ = new Subject<void>();
     loggedUser$: Observable<User>;
     language$: Observable<LanguageConfiguration>;
+    readonly defaultHeaderHeight = HeaderSettings.DefaultHeight;
 
     constructor(private projectService: ProjectService,
         private changeDetector: ChangeDetectorRef,
@@ -90,6 +94,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         private route: ActivatedRoute,
         private hmiService: HmiService,
         private toastr: ToastrService,
+        private translateService: TranslateService,
         private scriptService: ScriptService,
         private languageService: LanguageService,
         private authService: AuthService,
@@ -118,6 +123,11 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
             this.subscriptionOpen = this.hmiService.onOpen.subscribe((viewToOpen: ScriptOpenCard) => {
                 const viewId = this.projectService.getViewId(viewToOpen.viewName);
                 this.fuxaview.onOpenCard(viewId, null, viewId, viewToOpen.options);
+            });
+            this.subscriptionWriteUnauthorized = this.hmiService.onWriteUnauthorized.subscribe(() => {
+                if (!this.isLoggedIn()) {
+                    this.onLogin();
+                }
             });
 
             this.language$ = this.languageService.languageConfig$;
@@ -162,6 +172,9 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
             if (this.subscriptiongoTo) {
                 this.subscriptiongoTo.unsubscribe();
             }
+            if (this.subscriptionWriteUnauthorized) {
+                this.subscriptionWriteUnauthorized.unsubscribe();
+            }
             this.destroy$.next(null);
             this.destroy$.complete();
             this.intervalsScript.clearIntervals();
@@ -187,18 +200,19 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
                     script.scheduling.interval * 1000,
                     this.scriptService.evalScript,
                     script,
-                    this.scriptService
+                    this.scriptService,
+                    script.scheduling.mode === ScriptSchedulingMode.start
                 );
             }
         });
     }
 
-    onGoToPage(viewId: string, force: boolean = false) {
+    async onGoToPage(viewId: string, force: boolean = false, options: any = {}) {
         if (viewId === this.viewAsAlarms) {
             this.onAlarmsShowMode('expand');
             this.checkToCloseSideNav();
-        } else if (!this.homeView || viewId !== this.homeView?.id || force || this.fuxaview?.view?.id !== viewId) {
-            const view = this.hmi.views.find(x => x.id === viewId);
+        } else if (!this.homeView || viewId !== this.homeView?.id || force || this.fuxaview?.view?.id !== viewId || this.hasPageOptions(options)) {
+            const view = await this.projectService.ensureViewLoaded(viewId);
             this.setIframe();
             this.showHomeLink = false;
             this.changeDetector.detectChanges();
@@ -209,6 +223,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
                 if (this.homeView.type !== this.cardViewType && this.homeView.type !== this.mapsViewType) {
                     this.checkZoom();
                     this.fuxaview.hmi.layout = this.hmi.layout;
+                    this.applyPageOptions(options);
                     this.fuxaview.loadHmi(this.homeView);
                 } else if (this.cardsview) {
                     this.cardsview.reload();
@@ -217,6 +232,18 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
             this.onAlarmsShowMode('close');
             this.checkToCloseSideNav();
         }
+    }
+
+    private hasPageOptions(options: any): boolean {
+        return !!(options?.variablesMapping || options?.sourceDeviceId);
+    }
+
+    private applyPageOptions(options: any = {}) {
+        if (!this.fuxaview) {
+            return;
+        }
+        this.fuxaview.sourceDeviceId = options?.sourceDeviceId;
+        this.fuxaview.loadVariableMapping(options?.variablesMapping ?? []);
     }
 
     onGoToLink(event: string) {
@@ -232,6 +259,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
                 // try iframe link
             });
         }
+        this.onAlarmsShowMode('close');
         this.checkToCloseSideNav();
     }
 
@@ -285,20 +313,42 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
                 }
             });
         } else {
+            if (this.loginDialogRef) {
+                return;
+            }
             let dialogConfig = {
                 data: {},
                 disableClose: true,
                 autoFocus: false,
-                ...(this.hmi.layout.loginoverlaycolor && this.hmi.layout.loginoverlaycolor !== LoginOverlayColorType.none) && {
+                ...(this.hmi?.layout?.loginoverlaycolor && this.hmi.layout.loginoverlaycolor !== LoginOverlayColorType.none) && {
                     backdropClass: this.hmi.layout.loginoverlaycolor === LoginOverlayColorType.black ? 'backdrop-black' : 'backdrop-white'
                 }
             };
 
-            let dialogRef = this.dialog.open(LoginComponent, dialogConfig);
+            let dialogRef = this.loginDialogRef = this.dialog.open(LoginComponent, dialogConfig);
             dialogRef.afterClosed().subscribe(result => {
+                this.loginDialogRef = null;
+                // resync the display in case the rejected write's optimistic value is still showing (e.g. user cancelled sign-in)
+                this.hmiService.askDeviceValues();
+                if (!result) {
+                    return;
+                }
                 const userInfo = new UserInfo(this.authService.getUser()?.info);
-                if (userInfo.start) {
-                    this.onGoToPage(userInfo.start);
+                const userStart = this.hmi.views?.find(x => x.id === userInfo.start);
+                if (userStart) {
+                    this.onGoToPage(userStart.id, true);
+                } else {
+                    // Without a user-specific start page, explicitly navigate
+                    // to the project default after authentication. The project
+                    // reload emits its HMI event before its lazy view finishes
+                    // loading, so this keeps the post-login render in sync.
+                    const viewName = this.route.snapshot.queryParamMap.get('viewName')?.trim();
+                    const queryView = viewName ? this.hmi.views?.find(x => x.name === viewName) : null;
+                    const projectStart = this.hmi.views?.find(x => x.id === this.hmi.layout?.start) || this.hmi.views?.[0];
+                    const startView = queryView || projectStart;
+                    if (startView) {
+                        this.onGoToPage(startView.id, true);
+                    }
                 }
             });
         }
@@ -360,7 +410,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         this.router.navigate([destination]);//, this.ID]);
     }
 
-    private loadHmi() {
+    private async loadHmi() {
         let hmi = this.projectService.getHmi();
         if (hmi) {
             this.hmi = hmi;
@@ -373,10 +423,19 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
             if (!viewToShow) {
                 viewToShow = this.hmi.views[0];
             }
-            let startView = this.hmi.views.find(x => x.name === this.route.snapshot.queryParamMap.get('viewName')?.trim());
+            if (this.isLoggedIn()) {
+                const userInfo = new UserInfo(this.authService.getUser()?.info);
+                const userStartView = this.hmi.views.find(x => x.id === userInfo.start);
+                if (userStartView) {
+                    viewToShow = userStartView;
+                }
+            }
+            const viewName = this.route.snapshot.queryParamMap.get('viewName')?.trim();
+            let startView = viewName ? this.hmi.views.find(x => x.name === viewName) : null;
             if (startView) {
                 viewToShow = startView;
             }
+            viewToShow = await this.projectService.ensureViewLoaded(viewToShow.id);
             this.homeView = viewToShow;
             this.setBackground();
             // check sidenav
@@ -496,17 +555,17 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         ev: Event,
         events: GaugeEvent[]
     ) {
-        let fuxaviewRef = this.fuxaview ?? this.cardsview.getFuxaView(0);
+        const homeEvents = events.filter(event => event.action === 'onpage');
+        homeEvents.forEach(event => {
+            this.onGoToPage(event.actparam, this.hasPageOptions(event.actoptions), event.actoptions);
+        });
+        const fuxaViewEvents = events.filter(event => event.action !== 'onpage');
+        let fuxaviewRef = this.fuxaview ?? this.cardsview?.getFuxaView(0);
         if (!fuxaviewRef) {
             return;
         }
-        const homeEvents = events.filter(event => event.action === 'onpage');
-        homeEvents.forEach(event => {
-            this.onGoToPage(event.actparam);
-        });
-        const fuxaViewEvents = events.filter(event => event.action !== 'onpage');
         if (fuxaViewEvents.length > 0) {
-            fuxaviewRef.runEvents(fuxaviewRef, ga, ev, events);
+            fuxaviewRef.runEvents(fuxaviewRef, ga, ev, fuxaViewEvents);
         }
     }
 

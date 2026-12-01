@@ -8,6 +8,9 @@ const deviceUtils = require('../device-utils');
 const path = require('path');
 const fs = require('fs');
 
+// Reject oversized payloads before converting or copying them into tag state.
+const MAX_MQTT_PAYLOAD_SIZE = 2 * 1024 * 1024;
+
 function MQTTclient(_data, _logger, _events, _runtime) {
     var runtime = _runtime;
     var data = _data;                   // Current data
@@ -26,6 +29,7 @@ function MQTTclient(_data, _logger, _events, _runtime) {
     var topicsMap = {};                 // Map the topic subscribed, to check by on.message
     var memoryTagToPublish = new Map(); // Map tag to publish, content in topics as 'tag'
     var refTagToTopics = {};            // Map of Tag to Topic (with ref to other device tag)
+    var refPublishReceiver = null;      // Bound 'tag-value:changed' listener (registered once)
 
     const certificatesDir = _data.certificatesDir;
 
@@ -44,7 +48,7 @@ function MQTTclient(_data, _logger, _events, _runtime) {
                     if (_checkWorking(true)) {
                         logger.info(`'${data.name}' try to connect ${data.property.address}`, true);
                         options = getConnectionOptions(data.property)
-                        options.connectTimeout = 10 * 1000;
+                        options.connectTimeout = data.property.timeout || 10_000;
                         if (getProperty) {
                             var result = await getProperty({ query: 'security', name: data.id });
                             if (result && result.value && result.value !== 'null') {
@@ -126,6 +130,10 @@ function MQTTclient(_data, _logger, _events, _runtime) {
      */
     this.disconnect = function () {
         return new Promise(function (resolve, reject) {
+            if (refPublishReceiver) {
+                events.removeListener('tag-value:changed', refPublishReceiver);
+                refPublishReceiver = null;
+            }
             if (client) {
                 client.end(true, function (err) {
                     if (err) {
@@ -192,6 +200,9 @@ function MQTTclient(_data, _logger, _events, _runtime) {
                         resolve('ok');
                     });
                     browser.on('message', function (topic, msg, pkt) {
+                        if (msg.length > MAX_MQTT_PAYLOAD_SIZE) {
+                            return;
+                        }
                         if (callback) {
                             callback({ topic: topic, msg: msg.toString() });
                         }
@@ -232,7 +243,7 @@ function MQTTclient(_data, _logger, _events, _runtime) {
      * Return the timestamp of last read tag operation on polling
      * @returns
      */
-     this.lastReadTimestamp = () => {
+    this.lastReadTimestamp = () => {
         return lastTimestampValue;
     }
 
@@ -375,6 +386,9 @@ function MQTTclient(_data, _logger, _events, _runtime) {
                         reject(err);
                     } else {
                         client.on('message', function (topicAddr, msg, pkt) {
+                            if (msg.length > MAX_MQTT_PAYLOAD_SIZE) {
+                                return;
+                            }
                             if (topicsMap[topicAddr]) {
                                 for (var i = 0; i < topicsMap[topicAddr].length; i++) {
                                     var id = topicsMap[topicAddr][i].id;
@@ -410,7 +424,10 @@ function MQTTclient(_data, _logger, _events, _runtime) {
      * Create the receiver of change tag value for the dependency in payload
      */
     var _createRefPublishReceiver = function () {
-        events.on('tag-value:changed', function (event) {
+        if (refPublishReceiver) {
+            return; // already bound for this device instance
+        }
+        refPublishReceiver = function (event) {
             try {
                 if (memoryTagToPublish.has(event.id)) {
                     // for topic with raw data (not depending from other tag)
@@ -429,7 +446,8 @@ function MQTTclient(_data, _logger, _events, _runtime) {
             } catch (err) {
                 console.error(err);
             }
-        });
+        };
+        events.on('tag-value:changed', refPublishReceiver);
     }
     /**
      * Map the topics to address (path)
@@ -461,7 +479,7 @@ function MQTTclient(_data, _logger, _events, _runtime) {
     /**
      * Return the Topics to publish that have value changed and clear value changed flag of all Topics
      */
-     var _checkVarsChanged = async () => {
+    var _checkVarsChanged = async () => {
         const timestamp = new Date().getTime();
         var result = {};
         for (var id in data.tags) {
@@ -540,7 +558,7 @@ function MQTTclient(_data, _logger, _events, _runtime) {
     var _publishValues = function (tags) {
         Object.keys(tags).forEach(key => {
             try {
-                const topicOptions = { retain: true };
+                const topicOptions = { retain: _getRetainOption(tags[key]) };
                 // publish only tags with pubs and value changed
                 if (tags[key].options && tags[key].options.pubs && tags[key].options.pubs.length) {
                     var topicTopuplish = {};
@@ -584,6 +602,20 @@ function MQTTclient(_data, _logger, _events, _runtime) {
             }
         })
     }
+}
+
+/**
+ * Return the MQTT retain flag for a topic to publish.
+ * It is configured per publish topic through the editor
+ * (Tag.options.retain). It defaults to true to keep the historical
+ * behavior for projects that do not set the flag.
+ * @param {*} tag
+ */
+function _getRetainOption(tag) {
+    if (tag && tag.options && typeof tag.options.retain === 'boolean') {
+        return tag.options.retain;
+    }
+    return true;
 }
 
 /**

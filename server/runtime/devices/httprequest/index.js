@@ -2,9 +2,28 @@
  * 'http': webapi wrapper to manage REST API request
  */
 'use strict';
+const http = require('http');
+const https = require('https');
 const axios = require('axios');
 const utils = require('../../utils');
 const deviceUtils = require('../device-utils');
+
+const DEFAULT_REQUEST_TIMEOUT = 30000; // ms, used when property.timeout is missing
+
+function _resolveTimeout(property) {
+    const configured = Number(property && property.timeout);
+    return configured > 0 ? configured : DEFAULT_REQUEST_TIMEOUT;
+}
+
+// Node.js 20 and later give each address of a host 250 ms to connect (500 ms
+// from Node.js 26) and then drop the attempt and try the next address. A host
+// that is slower to reach over IPv4 while its IPv6 address is unreachable then
+// fails with AggregateError (#2664), so allow each attempt longer.
+const CONNECT_ATTEMPT_TIMEOUT = 2000;
+const requestOptions = {
+    httpAgent: new http.Agent({ ...http.globalAgent.options, autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT }),
+    httpsAgent: new https.Agent({ ...https.globalAgent.options, autoSelectFamilyAttemptTimeout: CONNECT_ATTEMPT_TIMEOUT })
+};
 
 function HTTPclient(_data, _logger, _events, _runtime) {
     var runtime = _runtime;
@@ -15,13 +34,34 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     var events = _events;               // Events to commit change to runtime
     var lastStatus = '';                // Last webapi status
     var varsValue = [];                 // Signale to send to frontend { id, type, value }
-    var requestItemsMap = {};           // Map of request (JSON, CSV, XML, ...) {key: item path, value: tag}
+    var requestItemsMap = Object.create(null);           // Map of request (JSON, CSV, XML, ...) {key: item path, value: tag}
+    var identityPaths = new Set();                       // configured identity paths of array references, e.g. 'groups:[1]:items:[]:code'
+    var identityWarned = new Set();                      // tag ids already warned for identity not found
+    const LAST_INDEX = /\[\d+\](?=[^\[]*$)/;             // last array index of a flat address, e.g. 'groups:[1]:items:[0]:code' -> '[0]'
     var overloading = 0;                // Overloading counter to mange the break connection
     var lastTimestampRequest;           // Last Timestamp request
     var lastTimestampValue;             // Last Timestamp of asked values
     var newItemsCount;                  // Count of new items, between load and received
 
     var apiProperty = { getTags: null, postTags: null, format: 'JSON', ownFlag: true };
+    var inflight = null;                // AbortController of the pending read request
+
+    var _requestTimeout = function () {
+        return _resolveTimeout(data.property);
+    }
+
+    var _abortInflight = function () {
+        if (inflight) {
+            try {
+                inflight.abort();
+            } catch (err) { }
+            inflight = null;
+        }
+    }
+
+    var _isCanceled = function (reason) {
+        return !!reason && (reason.code === 'ERR_CANCELED' || reason.name === 'CanceledError');
+    }
 
     /**
      * Connect the client by make a request
@@ -65,6 +105,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
      */
     this.disconnect = function () {
         return new Promise(function (resolve, reject) {
+            _abortInflight();
             _checkWorking(false);
             logger.info(`'${data.name}' disconnected!`, true);
             connected = false;
@@ -83,8 +124,15 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             // check connection status
             let dt = new Date().getTime();
             if ((lastTimestampRequest + (data.polling * 3)) < dt) {
+                // No successful read for three polling periods: abort the
+                // pending request and let the device state machine reconnect.
+                // Returning here is essential: releasing the guard and then
+                // awaiting a new request is what used to pile up hung requests.
                 _emitStatus('connect-error');
+                _abortInflight();
                 _checkWorking(false);
+                connected = false;
+                return;
             }
             try {
                 const result = await _readRequest();
@@ -101,7 +149,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 }
                 _checkWorking(false);
             } catch (reason){
-                logger.error(`'${data.name}' _readRequest error! ${reason}`);
+                if (_isCanceled(reason)) {
+                    // Expected when a stale request is aborted on purpose.
+                    logger.info(`'${data.name}' request canceled`, true);
+                } else {
+                    logger.error(`'${data.name}' _readRequest error! ${reason}`);
+                }
                 _checkWorking(false);
             };
         } else {
@@ -140,10 +193,15 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         varsValue = [];
         data = JSON.parse(JSON.stringify(_data));
         try {
-            requestItemsMap = {};
+            requestItemsMap = Object.create(null);
+            identityPaths.clear();
+            identityWarned.clear();
             var count = Object.keys(data.tags).length;
             for (var id in data.tags) {
                 const address = data.tags[id].address || data.tags[id].id;
+                if (_isIdentityTag(data.tags[id], address)) {
+                    identityPaths.add(address.replace(LAST_INDEX, '[]'));
+                }
                 if (!requestItemsMap[address]) {
                     requestItemsMap[address] = [data.tags[id]];
                 } else {
@@ -181,16 +239,17 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             if (apiProperty.postTags) {
                 value = _parseValue(data.tags[tagId].type, value);
                 data.tags[tagId].value = await deviceUtils.tagRawCalculator(value, data.tags[tagId], runtime);
-                axios.post(apiProperty.getTags, [{id: tagId, value: data.tags[tagId].value}]).then(res => {
+                try {
+                    await axios.post(apiProperty.postTags, [{id: tagId, value: data.tags[tagId].value}], { ...requestOptions, timeout: _requestTimeout() });
                     lastTimestampRequest = new Date().getTime();
                     logger.info(`setValue '${data.tags[tagId].name}' to ${value})`, true, true);
-                }).catch(err => {
+                    return true;
+                } catch (err) {
                     logger.error(`setValue '${data.tags[tagId].name}' error! ${err}`);
-                });
+                }
             } else {
                 logger.error(`postTags undefined (setValue)`, true);
             }
-            return true;
         } else {
             logger.error(`setValue not supported!`, true);
         }
@@ -251,6 +310,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             apiProperty.getTags = data.property.address;
             apiProperty.ownFlag = false;
         } else {
+            apiProperty.ownFlag = true;
             apiProperty.getTags = data.property.getTags;
             apiProperty.postTags = data.property.postTags;
         }
@@ -260,10 +320,23 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     var _readRequest = function () {
         return new Promise(function (resolve, reject) {
             if (apiProperty.getTags) {
-                axios.get(apiProperty.getTags).then(res => {
+                _abortInflight();
+                const controller = new AbortController();
+                inflight = controller;
+                axios.get(apiProperty.getTags, {
+                    ...requestOptions,
+                    timeout: _requestTimeout(),
+                    signal: controller.signal
+                }).then(res => {
+                    if (inflight === controller) {
+                        inflight = null;
+                    }
                     lastTimestampRequest = new Date().getTime();
                     resolve(res.data);
                 }).catch(err => {
+                    if (inflight === controller) {
+                        inflight = null;
+                    }
                     reject(err);
                 });
             } else {
@@ -320,20 +393,23 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             var someval = false;
             var result = {};
             var items = dataToFlat(reqdata, apiProperty);
-            for (var key in items) {
-                if (requestItemsMap[key]) {
-                    for (var index in requestItemsMap[key]) {
-                        var tag = requestItemsMap[key][index];
-                        if (tag) {
-                            someval = true;
-                            result[tag.id] = {
-                                id: tag.id,
-                                value: (tag.memaddress) ? items[tag.memaddress] : items[key],
-                                type: items[key]?.type,
-                                daq: tag.daq,
-                                tagref: tag
-                            };
+            var identityIndex = _buildIdentityIndex(items);
+            for (var key in requestItemsMap) {
+                for (var index in requestItemsMap[key]) {
+                    var tag = requestItemsMap[key][index];
+                    if (tag) {
+                        const mapped = _getMappedItem(items, tag, key, identityIndex);
+                        if (!mapped.found) {
+                            continue;
                         }
+                        someval = true;
+                        result[tag.id] = {
+                            id: tag.id,
+                            value: mapped.value,
+                            type: mapped.type,
+                            daq: tag.daq,
+                            tagref: tag
+                        };
                     }
                 }
             }
@@ -354,6 +430,73 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             }
         }
         return null;
+    }
+
+    /**
+     * Resolve a configured tag in a flattened external WebAPI response.
+     * Array references use the identifier selected in the tag editor instead
+     * of retaining the numeric position from the response used for setup.
+     */
+    /**
+     * Tag selected from a JSON array by identity (selid) and value (selval)
+     */
+    var _isIdentityTag = function (tag, address) {
+        return !!(tag.memaddress && tag.options && tag.options.selid && tag.options.selval && LAST_INDEX.test(address));
+    }
+
+    /**
+     * Index the array elements of the response by typed identity, limited to the configured identity paths:
+     * 'groups:[1]:items:[]:code=4' -> '[2]', 'groups:[1]:items:[]:code="4"' -> '[3]'
+     * (first occurrence wins)
+     */
+    var _buildIdentityIndex = function (items) {
+        const index = new Map();
+        if (!identityPaths.size) {
+            return index;
+        }
+        for (const address in items) {
+            const match = LAST_INDEX.exec(address);
+            if (match) {
+                const path = address.replace(LAST_INDEX, '[]');
+                if (!identityPaths.has(path)) {
+                    continue;
+                }
+                const identity = path + '=' + JSON.stringify(items[address]);
+                if (!index.has(identity)) {
+                    index.set(identity, match[0]);
+                }
+            }
+        }
+        return index;
+    }
+
+    var _getMappedItem = function (items, tag, address, identityIndex) {
+        if (_isIdentityTag(tag, address)) {
+            const path = address.replace(LAST_INDEX, '[]') + '=';
+            const arrayIndex = Object.prototype.hasOwnProperty.call(tag.options, 'selkey')
+                ? identityIndex.get(path + JSON.stringify(tag.options.selkey))
+                // legacy tag: identity is the tag name (string), may match a string or a number/boolean
+                : identityIndex.get(path + JSON.stringify(tag.name)) ?? identityIndex.get(path + tag.name);
+            const valueAddress = arrayIndex && tag.memaddress.replace(LAST_INDEX, arrayIndex);
+            if (valueAddress && Object.prototype.hasOwnProperty.call(items, valueAddress)) {
+                return { found: true, value: items[valueAddress] };
+            }
+            // never fall back to the array position: it could be another object's value
+            if (!identityWarned.has(tag.id)) {
+                identityWarned.add(tag.id);
+                logger.warn(`'${data.name}' tag '${tag.name}' identity not found in response (${address})`);
+            }
+            return { found: false };
+        }
+        if (!Object.prototype.hasOwnProperty.call(items, address)) {
+            return { found: false };
+        }
+        const valueAddress = tag.memaddress || address;
+        return {
+            found: Object.prototype.hasOwnProperty.call(items, valueAddress),
+            value: items[valueAddress],
+            type: items[address]?.type
+        };
     }
 
     /**
@@ -381,13 +524,16 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         if (check && working) {
             overloading++;
             logger.warn(`'${data.name}' working (connection || polling) overload! ${overloading}`);
-            // !The driver don't give the break connection
             if (overloading >= 3) {
+                // Still busy after three polling periods: cancel the pending
+                // request, release the guard and report false. The caller must
+                // not continue and start another request on top of the old one.
                 connected = false;
-                // disconnect();
-            } else {
-                return false;
+                _abortInflight();
+                working = false;
+                overloading = 0;
             }
+            return false;
         }
         working = check;
         overloading = 0;
@@ -404,7 +550,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         if (type === 'number') {
             return parseFloat(value);
         } else if (type === 'boolean') {
-            return Boolean(value);
+            return deviceUtils.parseValue(value, type);
         } else if (type === 'string') {
             return value;
         } else {
@@ -427,7 +573,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
 function dataToFlat(data, property) {
 
     var parseTree = function(nodes, id, parent) {
-        let result = {};
+        let result = Object.create(null);
         let nodeId = id;
         if (parent) {
             nodeId = parent + ':' + nodeId;
@@ -468,7 +614,7 @@ function getRequestResult(property) {
     return new Promise(function (resolve, reject) {
         try {
             if (property.method === 'GET') {
-                axios.get(property.address).then(res => {
+                axios.get(property.address, { ...requestOptions, timeout: _resolveTimeout(property) }).then(res => {
                     resolve(res.data);
                 }).catch(err => {
                     reject(err);

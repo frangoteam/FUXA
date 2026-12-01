@@ -6,8 +6,13 @@ module.exports = function(RED) {
 
         this.on('input', async function(msg) {
             try {
-                var deviceName = config.deviceName || msg.deviceName;
-                var property = config.property || msg.property;
+                if (!fuxa || typeof fuxa.getDeviceProperty !== 'function') {
+                    node.error('FUXA getDeviceProperty not available', msg);
+                    return;
+                }
+
+                var deviceName = msg.deviceName || config.deviceName;
+                var property = msg.property || config.property;
 
                 if (deviceName && property) {
                     var result = await fuxa.getDeviceProperty(deviceName, property);

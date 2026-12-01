@@ -65,22 +65,17 @@ export class HtmlSelectComponent extends GaugeBaseComponent {
         try {
             let select = Utils.searchTreeStartWith(svgele.node, this.prefix);
             if (select) {
-                let val = parseFloat(sig.value);
-                if (Number.isNaN(val)) {
-                    // maybe boolean
-                    val = Number(sig.value);
-                } else {
-                    val = parseFloat(val.toFixed(5));
-                }
-                select.value = val;
+                const val = Utils.normalizeTagValue(sig.value);
+                if (ga.property.variableId === sig.id) {
+                    select.value = val;
 
-                // Set text and background color based on settings
-                let range = ga.property.ranges.find(e => e.min == val);
-                if (range){
-                    select.style.background = range.color;
-                    select.style.color = range.stroke;
+                    // Set text and background color based on settings
+                    let range = ga.property.ranges.find(e => e.min == val);
+                    if (range){
+                        select.style.background = range.color;
+                        select.style.color = range.stroke;
+                    }
                 }
-
                 // check actions
                 if (ga.property.actions) {
                     ga.property.actions.forEach(act => {

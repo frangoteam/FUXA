@@ -30,9 +30,12 @@ function NotificatorManager(_runtime) {
     this.start = function () {
         return new Promise(function (resolve, reject) {
             logger.info('notificator check start', true);
-            notifyCheckStatus = setInterval(function () {
-                _checkStatus();     // check in 20 seconds interval
-            }, 20000);
+            if (!notifyCheckStatus) {
+                notifyCheckStatus = setInterval(function () {
+                    _checkStatus();     // check in 20 seconds interval
+                }, 20000);
+            }
+            resolve();
         });
     }
 
@@ -166,6 +169,7 @@ function NotificatorManager(_runtime) {
                                     temp.delay = notification.delay;
                                     temp.interval = notification.interval;
                                     temp.enabled = notification.enabled;
+                                    temp.language = notification.language;
                                     temp.text = notification.text;
                                     temp.subscriptions = notification.subscriptions;
                                     temp.options = notification.options;
@@ -174,6 +178,19 @@ function NotificatorManager(_runtime) {
                                     notificationsFound++;
                                 }
                             });
+                            if (notification.type === 'access') {
+                                if (!notificationsSubsctiption.access) {
+                                    notificationsSubsctiption.access = [];
+                                }
+                                var accessNotification = new Notification(notification.id, notification.name, notification.type);
+                                accessNotification.receiver = notification.receiver;
+                                accessNotification.enabled = notification.enabled;
+                                accessNotification.language = notification.language;
+                                accessNotification.text = notification.text;
+                                accessNotification.options = notification.options;
+                                notificationsSubsctiption.access.push(accessNotification);
+                                notificationsFound++;
+                            }
                         }
                     });
                 }
@@ -224,6 +241,26 @@ function NotificatorManager(_runtime) {
         return emailRegex.test(email);
     }
 
+    var _sendAccessNotifications = async function (event, data) {
+        // Access notifications have no login/logout subscriptions: every
+        // notification configured as type "access" receives both events.
+        const notifications = notificationsSubsctiption.access || [];
+        for (const notification of notifications) {
+            try {
+                const content = runtime.localization.translate(notification.language, `notification-${event}`, {
+                    user: data?.username || ''
+                });
+                if (!_isValidEmail(notification.receiver)) {
+                    await runtime.notificatorMgr.postMessage(notification.receiver.replace(/\$\{content\}/g, content));
+                } else {
+                    await runtime.notificatorMgr.sendMail(new MailMessage(null, notification.receiver, notification.name, content), null);
+                }
+            } catch (err) {
+                logger.error(`notificator.access.send.failed: ${err}`);
+            }
+        }
+    }
+
     /**
      * Check Notifications status
      */
@@ -239,7 +276,7 @@ function NotificatorManager(_runtime) {
                         alarmsStatus[alr.type]++;
                     }
                 });
-                Object.keys(alarmsStatus).forEach(async stkey => {
+                Promise.allSettled(Object.keys(alarmsStatus).map(async stkey => {
                     var isActive = alarmsStatus[stkey];
                     var wasActive = subscriptionStatus[stkey];
                     var statusChanged = !wasActive && isActive || (wasActive && isActive && subscriptionStatus[stkey] < alarmsStatus[stkey]);
@@ -290,15 +327,15 @@ function NotificatorManager(_runtime) {
                         }
                     } else if (wasActive) {
                         // to reset
-                        for (var i = 0; i < notificationsSubsctiption[stkey].length; i++) {
-                            var notification = notificationsSubsctiption[stkey][i];
+                        var notifications = notificationsSubsctiption[stkey] || [];
+                        for (var i = 0; i < notifications.length; i++) {
+                            var notification = notifications[i];
                             notification.reset();
                             logger.info(`notificator.notify.toreset: ${notification.name} ${stkey}`);
                         }
                     }
                     subscriptionStatus[stkey] = isActive;
-                });
-                resolve(true);
+                })).then(() => resolve(true), reject);
             } catch (err) {
                 reject(err);
             }
@@ -313,16 +350,22 @@ function NotificatorManager(_runtime) {
         return new Promise(async function (resolve, reject) {
             try {
                 var smtpServer = smtp || settings.smtp;
-                if (smtpServer && smtpServer.host && smtpServer.port && smtpServer.username && smtpServer.password) {
-                    const transporter = nodemailer.createTransport({
+                if (smtpServer && smtpServer.host && smtpServer.port) {
+                    // the settings form saves the port as text ("465")
+                    const port = Number(smtpServer.port);
+                    const transportOptions = {
                         host: smtpServer.host,
-                        port: smtpServer.port,
-                        secure: (smtpServer.port === 465) ? true : false, // true for 465, false for other ports
-                        auth: {
+                        port: port,
+                        secure: port === 465 // true for 465, false for other ports
+                    };
+                    // relays that authenticate by IP address have no credentials
+                    if (smtpServer.username) {
+                        transportOptions.auth = {
                             user: smtpServer.username,
                             pass: smtpServer.password
-                        }
-                    });
+                        };
+                    }
+                    const transporter = nodemailer.createTransport(transportOptions);
                     if (!msg.from || smtpServer.mailsender) {
                         msg.from = smtpServer.mailsender || smtpServer.username;
                     }
@@ -355,6 +398,8 @@ function NotificatorManager(_runtime) {
 
     // check if alarms status chenaged
     events.on('alarms-status:changed', this.forceCheck);
+    events.on('access:login', data => _sendAccessNotifications('login', data));
+    events.on('access:logout', data => _sendAccessNotifications('logout', data));
 }
 
 module.exports = {
@@ -391,6 +436,7 @@ function Notification(id, name, type) {
     this.notifytime = 0;
     this.notifytype = '';
     this.enabled = true;
+    this.language = 'en';
     this.text;
     this.subscriptions = {};
     this.options;

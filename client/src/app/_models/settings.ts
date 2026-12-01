@@ -1,6 +1,10 @@
 export class AppSettings {
     /** Editor language */
     language = 'en';
+    /** Hide the editor onboarding wizard on editor entry */
+    hideEditorOnboarding = false;
+    /** Per-section informational messages in editor areas */
+    editorSectionMessages = new EditorSectionMessagesSettings();
     /** Web server port */
     uiPort = 1881;
     /** Security access to enable user and authentication */
@@ -17,6 +21,8 @@ export class AppSettings {
     secureOnlyEditor = false;
     /** Broadcast all tags, without check the frontend views */
     broadcastAll = false;
+    /** Load HMI views on demand */
+    lazyViewLoading = false;
     /** Smtp to send mails */
     smtp = new SmtpSettings();
     /** Daq store database */
@@ -35,6 +41,20 @@ export class AppSettings {
     nodeRedAuthMode = 'secure';
     /** Enable Swagger */
     swaggerEnabled = false;
+}
+
+export class EditorSectionMessagesSettings {
+    /** Hide the drivers/plugins notice shown in device connections */
+    hideDevicePluginsNotice = false;
+    /** Hide the AR markers notice shown in AR marker configuration */
+    hideArMarkersNotice = false;
+
+    constructor(settings: Partial<EditorSectionMessagesSettings> = null) {
+        if (settings) {
+            this.hideDevicePluginsNotice = !!settings.hideDevicePluginsNotice;
+            this.hideArMarkersNotice = !!settings.hideArMarkersNotice;
+        }
+    }
 }
 
 export class SmtpSettings {

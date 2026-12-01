@@ -7,6 +7,7 @@ var Device = require('./device');
 
 var sharedDevices = {};             // Shared Devices list
 var activeDevices = {};             // Actives Devices list
+var failedDevices = {};             // Configured devices that could not be created
 var runtime;                        // Access to application resource like logger/settings
 var wokingStatus;                   // Current status (start/stop) to know if is working
 
@@ -100,6 +101,7 @@ function updateDevice(device) {
  * @param {*} device
  */
 function removeDevice(device) {
+    delete failedDevices[device.id];
     if (!activeDevices[device.id]) {
         delete activeDevices[device.id];
     } else {
@@ -117,10 +119,18 @@ function removeDevice(device) {
  */
 function load() {
     var tempdevices = runtime.project.getDevices();
+    var serverDevice = runtime.project.getServer();
     activeDevices = {};
+    failedDevices = {};
     runtime.daqStorage.reset();
+    if (serverDevice) {
+        devices.loadDevice(serverDevice);
+    }
     // check existing or to add new
     for (var id in tempdevices) {
+        if (serverDevice && id === FuxaServerId) {
+            continue;
+        }
         if (tempdevices[id].enabled) {
             if(tempdevices[id].type == 'ModbusRTU'){
                 if(!(tempdevices[id].property.address in sharedDevices)){
@@ -155,11 +165,20 @@ function loadDevice(device) {
          if (tdev && tdev.start) {
             runtime.logger.info(`'${device.name}' created`);
             activeDevices[device.id] = tdev;
+            delete failedDevices[device.id];
             activeDevices[device.id].bindGetProperty(runtime.project.getDeviceProperty);
             activeDevices[device.id].bindUpdateConnectionStatus(setDeviceConnectionStatus);
         } else {
             if (!Device.isInternal(device)) {
                 runtime.logger.warn('try to create ' + device.name + ' but plugin is missing!');
+                if (device.enabled !== false) {
+                    failedDevices[device.id] = 'connect-failed';
+                    if (runtime.events) {
+                        runtime.events.emit('device-status:changed', { id: device.id, status: 'connect-failed' });
+                    }
+                } else {
+                    delete failedDevices[device.id];
+                }
             }
             return false;
         }
@@ -179,6 +198,11 @@ function getDevicesStatus() {
     var adev = {};
     for (var id in activeDevices) {
         adev[id] = activeDevices[id].getStatus();
+    }
+    for (var id in failedDevices) {
+        if (!adev[id]) {
+            adev[id] = failedDevices[id];
+        }
     }
     return adev;
 }
@@ -437,7 +461,9 @@ async function setDeviceValue(deviceid, sigid, value, fnc) {
  * @param {*} status
  */
 function setDeviceConnectionStatus(deviceId, status) {
-    activeDevices[FuxaServerId].setDeviceConnectionStatus(deviceId, status);
+    if (activeDevices[FuxaServerId] && activeDevices[FuxaServerId].setDeviceConnectionStatus) {
+        activeDevices[FuxaServerId].setDeviceConnectionStatus(deviceId, status);
+    }
 }
 
 /**
@@ -457,6 +483,13 @@ function browseDevice(deviceid, node, callback) {
             reject('Device not found!');
         }
     });
+}
+
+function browseForDevices(deviceid, node, callback) {
+    if (activeDevices[deviceid] && activeDevices[deviceid].browseForDevices) {
+        return activeDevices[deviceid].browseForDevices(node, callback);
+    }
+    return Device.browseEthernetIPDevices(runtime.plugins.manager, runtime.logger);
 }
 
 /**
@@ -550,6 +583,7 @@ var devices = module.exports = {
     setDeviceValue: setDeviceValue,
     getDeviceIdFromTag: getDeviceIdFromTag,
     browseDevice: browseDevice,
+    browseForDevices: browseForDevices,
     readNodeAttribute: readNodeAttribute,
     getDeviceTagsResult: getDeviceTagsResult,
     isWoking: isWoking,

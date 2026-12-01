@@ -34,9 +34,9 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
     dataSource = new MatTableDataSource([]);
     tableWidth = 1200;
 
-    @ViewChild(MatTable, {static: false}) table: MatTable<any>;
-    @ViewChild(MatSort, {static: false}) sort: MatSort;
-    @ViewChild(MatPaginator, {static: false}) paginator: MatPaginator;
+    @ViewChild(MatTable, { static: false }) table: MatTable<any>;
+    @ViewChild(MatSort, { static: false }) sort: MatSort;
+    @ViewChild(MatPaginator, { static: false }) paginator: MatPaginator;
 
     flowBorder = 5;
     flowWidth = 160;
@@ -471,6 +471,8 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
         let dialogRef = this.dialog.open(DevicePropertyComponent, {
             disableClose: true,
             panelClass: 'dialog-property',
+            width: '450px',
+            maxWidth: 'calc(100vw - 32px)',
             data: {
                 device: tempdevice, remove: toremove, exist: exist, availableType: this.plugins,
                 projectService: this.projectService
@@ -498,6 +500,9 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
                         device.property.port = parseInt(tempdevice.property.port);
                         device.property.slot = parseInt(tempdevice.property.slot);
                         device.property.rack = parseInt(tempdevice.property.rack);
+                        device.property.driver = tempdevice.property.driver;
+                        device.property.tsapLocal = tempdevice.property.tsapLocal;
+                        device.property.tsapRemote = tempdevice.property.tsapRemote;
                         device.property.slaveid = tempdevice.property.slaveid;
                         device.property.baudrate = tempdevice.property.baudrate;
                         device.property.databits = tempdevice.property.databits;
@@ -514,12 +519,22 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
                         if (device.type === DeviceType.MELSEC) {
                             device.property.ascii = tempdevice.property.ascii;
                             device.property.octalIO = tempdevice.property.octalIO;
+                            device.property.frame = tempdevice.property.frame;
                         }
                         if (tempdevice.property.connectionOption) {
                             device.property.connectionOption = tempdevice.property.connectionOption;
                         }
                         device.property.socketReuse = tempdevice.property.socketReuse;
                         device.property.forceFC16 = tempdevice.property.forceFC16;
+                        if (tempdevice.property.timeout) {
+                            device.property.timeout = parseInt(tempdevice.property.timeout);
+                        } else {
+                            delete device.property.timeout;
+                        }
+                    }
+                    if (device.type === DeviceType.GenericEthernetIP) {
+                        device.modules = JSON.parse(JSON.stringify(tempdevice.modules || {}));
+                        device.property.ioport = parseInt(tempdevice.property?.ioport) || 2222;
                     }
                     this.projectService.setDevice(device, olddevice, result.security);
                 }

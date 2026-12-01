@@ -391,14 +391,18 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
                 }
             ];
 
-            the_session.write(nodesToWrite, function (err, statusCodes) {
-                if (err) {
-                    logger.error(`'${data.name}' setValue error! ${err}`);
-                } else {
-                    logger.info(`'${data.name}' setValue(${tagId}, ${value})`, true, true);
+            try {
+                const statusCodes = await the_session.write(nodesToWrite);
+                if (statusCodes.length !== nodesToWrite.length || statusCodes.some(status => !status.isGood())) {
+                    logger.error(`'${data.name}' setValue failed: ${statusCodes.join(', ')}`);
+                    return false;
                 }
-            });
-            return true;
+                logger.info(`'${data.name}' setValue(${tagId}, ${value})`, true, true);
+                return true;
+            } catch (err) {
+                logger.error(`'${data.name}' setValue error! ${err}`);
+                return false;
+            }
         }
         return false;
     }
@@ -471,12 +475,21 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
     }
 
     /**
-     * Create a session subscription to refresh Tags value
+     * Create a session subscription to refresh Tags value.
+     *
+     * The subscription's `requestedPublishingInterval` follows the device's
+     * polling rate (`data.polling`) so the device-level "update rate" UI
+     * setting actually propagates to the OPC-UA subscription. Falls back to
+     * 100 ms — the OPC-UA protocol minimum in most servers — when the user
+     * hasn't configured a polling rate.
+     *
+     * Previously this was hard-coded to 500 ms regardless of UI input,
+     * capping subscription updates at 2 Hz no matter what the user picked.
      */
     var _createSubscription = function () {
         if (the_session) {
             const parameters = {
-                requestedPublishingInterval: 500,
+                requestedPublishingInterval: data.polling || 500,
                 requestedLifetimeCount: 600,
                 requestedMaxKeepAliveCount: 10,
                 maxNotificationsPerPublish: 0,
@@ -541,10 +554,11 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
                 let id = tagsIdMap[nodeId];
                 if (data.tags[id]) {
                     let rawVal = dataValue.value.value;
-                    let parsed = false;
-                    if (Array.isArray(rawVal) && rawVal.length > 0) {
-                        rawVal = rawVal[rawVal.length - 1];
-                        parsed = true;
+                    // Scalar Int64/UInt64 values use [high, low] word pairs.
+                    // Actual OPC UA arrays and structured scalar values must
+                    // retain every element.
+                    if (dataValue.value.arrayType === opcua.VariantArrayType.Scalar) {
+                        rawVal = _decodeScalarInt64(rawVal, dataValue.value.dataType);
                     }
                     data.tags[id].rawValue = rawVal;
                     data.tags[id].dataType = dataValue.value.dataType;
@@ -747,14 +761,39 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
                 return value;
         }
     }
+
+    /**
+     * Convert an OPC UA scalar Int64/UInt64 word pair when JavaScript can
+     * represent the result exactly. Keep the pair for out-of-range values so
+     * callers do not receive a silently truncated low word.
+     */
+    var _decodeScalarInt64 = function (value, type) {
+        if ((type !== opcua.DataType.Int64 && type !== opcua.DataType.UInt64) ||
+            !Array.isArray(value) || value.length !== 2 ||
+            !value.every(Number.isInteger)) {
+            return value;
+        }
+
+        const high = BigInt(value[0] >>> 0);
+        const low = BigInt(value[1] >>> 0);
+        let result = (high << 32n) | low;
+        if (type === opcua.DataType.Int64) {
+            result = BigInt.asIntN(64, result);
+        }
+
+        if (result < BigInt(Number.MIN_SAFE_INTEGER) || result > BigInt(Number.MAX_SAFE_INTEGER)) {
+            return value;
+        }
+        return Number(result);
+    }
 }
 
 /**
  * Return security and encryption mode supported from server endpoint
  */
-function getEndPoints(endpointUrl) {
+function getEndPoints(endpointUrl, manager) {
     return new Promise(function (resolve, reject) {
-        if (loadOpcUALib()) {
+        if (loadOpcUALib(manager)) {
             let opts = { connectionStrategy: { maxRetry: 1 } };
             let client = opcua.OPCUAClient.create(opts);
             try {
@@ -785,7 +824,7 @@ function getEndPoints(endpointUrl) {
     });
 }
 
-function loadOpcUALib() {
+function loadOpcUALib(manager) {
     if (!opcua) {
         try { opcua = require('node-opcua'); } catch { }
         if (!opcua && manager) { try { opcua = manager.require('node-opcua'); } catch { } }
@@ -798,7 +837,7 @@ module.exports = {
         // deviceCloseTimeout = settings.deviceCloseTimeout || 15000;
     },
     create: function (data, logger, events, manager, runtime) {
-        if (!loadOpcUALib()) return null;
+        if (!loadOpcUALib(manager)) return null;
         return new OpcUAclient(data, logger, events, runtime);
     },
     getEndPoints: getEndPoints

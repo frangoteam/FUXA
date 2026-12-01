@@ -1,13 +1,16 @@
 import { Component, OnInit, Inject, OnDestroy, ViewChild } from '@angular/core';
-import { MatDialogRef as MatDialogRef, MAT_DIALOG_DATA as MAT_DIALOG_DATA } from '@angular/material/dialog';
+import { MatDialog, MatDialogRef as MatDialogRef, MAT_DIALOG_DATA as MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatExpansionPanel } from '@angular/material/expansion';
-import { Subscription, delay } from 'rxjs';
+import { Subscription, Subject, delay, takeUntil } from 'rxjs';
 import { TranslateService } from '@ngx-translate/core';
 
 import { EndPointSettings, HmiService } from '../../_services/hmi.service';
 import { AppService } from '../../_services/app.service';
 import { ProjectService } from '../../_services/project.service';
-import { DeviceType, DeviceSecurity, MessageSecurityMode, SecurityPolicy, ModbusOptionType, ModbusReuseModeType, RedisReadModeType, RedisOptions } from './../../_models/device';
+import { DeviceType, DeviceSecurity, MessageSecurityMode, SecurityPolicy, ModbusOptionType, ModbusReuseModeType, RedisReadModeType, RedisOptions, SnmpOptions, SnmpVersion, SnmpTransport, SnmpSecurityLevel, SnmpAuthProtocol, SnmpPrivProtocol, EthernetIPModule, ETHERNETIPMODULE_PREFIX } from './../../_models/device';
+import { Utils } from '../../_helpers/utils';
+import { DeviceEnipmoduleComponent } from '../device-enipmodule/device-enipmodule.component';
+import { ConfirmDialogComponent } from '../../gui-helpers/confirm-dialog/confirm-dialog.component';
 
 @Component({
 	selector: 'app-device-property',
@@ -17,8 +20,8 @@ import { DeviceType, DeviceSecurity, MessageSecurityMode, SecurityPolicy, Modbus
 export class DevicePropertyComponent implements OnInit, OnDestroy {
 
 	// @Input() name: any;
-	@ViewChild('panelProperty', {static: false}) panelProperty: MatExpansionPanel;
-	@ViewChild('panelCertificate', {static: false}) panelCertificate: MatExpansionPanel;
+	@ViewChild('panelProperty', { static: false }) panelProperty: MatExpansionPanel;
+	@ViewChild('panelCertificate', { static: false }) panelCertificate: MatExpansionPanel;
 
 	tableRadio: any;
 	databaseTables = [];
@@ -28,38 +31,39 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	deviceType: any = {};
 	showPassword: boolean;
 
-	pollingPlcType = [{text: '50 ms', value: 50},
-		              {text: '100 ms', value: 100},
-		              {text: '200 ms', value: 200},
-					  {text: '350 ms', value: 350},
-					  {text: '500 ms', value: 500},
-					  {text: '700 ms', value: 700},
-					  {text: '1 sec', value: 1000},
-					  {text: '1.5 sec', value: 1500},
-					  {text: '2 sec', value: 2000},
-					  {text: '3 sec', value: 3000},
-					  {text: '4 sec', value: 4000},
-					  {text: '5 sec', value: 5000},
-					  {text: '10 sec', value: 10000},
-					  {text: '30 sec', value: 30000},
-					  {text: '1 min', value: 60000}];
+	pollingPlcType = [{ text: '50 ms', value: 50 },
+	{ text: '100 ms', value: 100 },
+	{ text: '200 ms', value: 200 },
+	{ text: '350 ms', value: 350 },
+	{ text: '500 ms', value: 500 },
+	{ text: '700 ms', value: 700 },
+	{ text: '1 sec', value: 1000 },
+	{ text: '1.5 sec', value: 1500 },
+	{ text: '2 sec', value: 2000 },
+	{ text: '3 sec', value: 3000 },
+	{ text: '4 sec', value: 4000 },
+	{ text: '5 sec', value: 5000 },
+	{ text: '10 sec', value: 10000 },
+	{ text: '30 sec', value: 30000 },
+	{ text: '1 min', value: 60000 }];
 
-	pollingWebApiType = [{text: '1 sec', value: 1000},
-						 {text: '2 sec', value: 2000},
-						 {text: '3 sec', value: 3000},
-						 {text: '5 sec', value: 5000},
-						 {text: '10 sec', value: 10000},
-						 {text: '30 sec', value: 30000},
-						 {text: '1 min', value: 60000},
-						 {text: '2 min', value: 60000 * 2},
-						 {text: '5 min', value: 60000 * 5},
-						 {text: '10 min', value: 60000 * 10},
-						 {text: '30 min', value: 60000 * 30},
-						 {text: '60 min', value: 60000 * 60}];
+	pollingWebApiType = [{ text: '1 sec', value: 1000 },
+	{ text: '2 sec', value: 2000 },
+	{ text: '3 sec', value: 3000 },
+	{ text: '5 sec', value: 5000 },
+	{ text: '10 sec', value: 10000 },
+	{ text: '30 sec', value: 30000 },
+	{ text: '1 min', value: 60000 },
+	{ text: '2 min', value: 60000 * 2 },
+	{ text: '5 min', value: 60000 * 5 },
+	{ text: '10 min', value: 60000 * 10 },
+	{ text: '30 min', value: 60000 * 30 },
+	{ text: '60 min', value: 60000 * 60 }];
 
-    pollingWebCamType = this.pollingWebApiType.concat([{text: 'Disabled', value: -1}]);
+	pollingWebCamType = this.pollingWebApiType.concat([{ text: 'Disabled', value: -1 }]);
 
 	pollingType = this.pollingPlcType;
+
 
 	isFuxaServer = false;
 	isToRemove = false;
@@ -68,40 +72,56 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	propertyLoading: boolean;
 	securityMode: any = [];
 	security = new DeviceSecurity();
-	baudrateType = [110, 300, 600, 1200, 2400, 4800, 9600, 14400, 19200, 28800, 38400, 57600, 115200, 128000, 256000, 921600 ];
+	baudrateType = [110, 300, 600, 1200, 2400, 4800, 9600, 14400, 19200, 28800, 38400, 57600, 115200, 128000, 256000, 921600];
 	databitsType = [7, 8];
 	stopbitsType = [1, 1.5, 2];
 	parityType = ['None', 'Odd', 'Even'];
+	melsecFrameType = ['1E', '3E'];
 	methodType = ['GET'];//, 'POST'];
 	parserType = ['JSON'];//, 'CSV'];
 	hostInterfaces = [];
 	modbusRtuOptionType = [ModbusOptionType.SerialPort, ModbusOptionType.RTUBufferedPort, ModbusOptionType.AsciiPort];
 	modbusTcpOptionType = [ModbusOptionType.TcpPort, ModbusOptionType.UdpPort, ModbusOptionType.TcpRTUBufferedPort, ModbusOptionType.TelnetPort];
 	modbusReuseModeType = ModbusReuseModeType;
-    redisReadModeType = RedisReadModeType;
-    redisReadModeSimple = RedisReadModeType.simple;
-    redisReadModeHash = RedisReadModeType.hash;
-    // redisReadModeCustom = RedisReadModeType.custom;
+	redisReadModeType = RedisReadModeType;
+	redisReadModeSimple = RedisReadModeType.simple;
+	redisReadModeHash = RedisReadModeType.hash;
+	// redisReadModeCustom = RedisReadModeType.custom;
 	redisOptions = new RedisOptions();
 	writeArgsTooltip = '';
+	snmpOptions = new SnmpOptions();
+	snmpVersionType = SnmpVersion;
+	snmpVersionV3 = SnmpVersion.v3;
+	snmpTransportType = SnmpTransport;
+	snmpSecurityLevelType = SnmpSecurityLevel;
+	snmpSecurityLevelNoAuthNoPriv = SnmpSecurityLevel.noAuthNoPriv;
+	snmpSecurityLevelAuthPriv = SnmpSecurityLevel.authPriv;
+	snmpAuthProtocolType = SnmpAuthProtocol;
+	snmpPrivProtocolType = SnmpPrivProtocol;
+	showPrivKey: boolean;
 	result = '';
 	private subscriptionDeviceProperty: Subscription;
 	private subscriptionHostInterfaces: Subscription;
 	private subscriptionDeviceWebApiRequest: Subscription;
+	private destroy$ = new Subject<void>();
+	ethernetIpDevices: any[] = [];
+	browseLoading = false;
 
-    private projectService: ProjectService;
+	private projectService: ProjectService;
 
 	constructor(
 		private hmiService: HmiService,
-        private translateService: TranslateService,
-        private appService: AppService,
+		private dialog: MatDialog,
+		private translateService: TranslateService,
+		private appService: AppService,
 		public dialogRef: MatDialogRef<DevicePropertyComponent>,
 		@Inject(MAT_DIALOG_DATA) public data: any) {
-            this.projectService = data.projectService;
-        }
+		this.projectService = data.projectService;
+	}
 
 	ngOnInit() {
 		this.isToRemove = this.data.remove;
+		this.ensureGenericEthernetIPConfig();
 		this.isFuxaServer = (this.data.device.type && this.data.device.type === DeviceType.FuxaServer) ? true : false;
 		for (let key in DeviceType) {
 			if (!this.isFuxaServer && key !== DeviceType.FuxaServer) {
@@ -126,25 +146,25 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 						let sec = res.result[idx];
 						let mode = this.securityModeToString(sec.securityMode);
 						if (sec.securityPolicy.indexOf(secPol.None) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.None.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.None.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Basic128Rsa15) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Basic128Rsa15.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Basic128Rsa15.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Basic128) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Basic128.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Basic128.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Basic192Rsa15) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Basic192Rsa15.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Basic192Rsa15.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Basic192) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Basic192.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Basic192.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Basic256Rsa15) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Basic256Rsa15.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Basic256Rsa15.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Basic256Sha256) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Basic256Sha256.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Basic256Sha256.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Basic256) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Basic256.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Basic256.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Aes128_Sha256_RsaOaep) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Aes128_Sha256_RsaOaep.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Aes128_Sha256_RsaOaep.toString() + ' - ' + mode });
 						} else if (sec.securityPolicy.indexOf(secPol.Aes256_Sha256_RsaPss) !== -1) {
-							this.securityMode.push({value: sec, text: SecurityPolicy.Aes256_Sha256_RsaPss.toString() + ' - ' + mode});
+							this.securityMode.push({ value: sec, text: SecurityPolicy.Aes256_Sha256_RsaPss.toString() + ' - ' + mode });
 						}
 						if (this.isSecurityMode(sec)) {
 							this.securityRadio = sec;
@@ -172,7 +192,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		});
 		// check security
 		if (this.data.device.id && (this.data.device.type === DeviceType.OPCUA || this.data.device.type === DeviceType.MQTTclient
-			|| this.data.device.type === DeviceType.ODBC)) {
+			|| this.data.device.type === DeviceType.ODBC || this.data.device.type === DeviceType.SNMP)) {
 			this.projectService.getDeviceSecurity(this.data.device.id).pipe(
 				delay(500)
 			).subscribe(result => {
@@ -184,28 +204,35 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 			});
 		}
 
-        if (this.data.device.property) {
-            if (!this.data.device.property.baudrate) {
-                this.data.device.property.baudrate = 9600;
-            }
-            if (!this.data.device.property.databits) {
-                this.data.device.property.databits = 8;
-            }
-            if (!this.data.device.property.stopbits) {
-                this.data.device.property.stopbits = 1;
-            }
-            if (!this.data.device.property.parity) {
-                this.data.device.property.parity = 'None';
-            }
-            if (!this.data.device.property.forceFC16) {
-                this.data.device.property.forceFC16 = false;
-            }
-        }
+		if (this.data.device.type === DeviceType.SiemensS7) {
+			this.data.device.property = this.data.device.property || {};
+			this.data.device.property.driver = this.data.device.property.driver || 'snap7';
+		}
+		if (this.data.device.property) {
+			if (!this.data.device.property.baudrate) {
+				this.data.device.property.baudrate = 9600;
+			}
+			if (!this.data.device.property.databits) {
+				this.data.device.property.databits = 8;
+			}
+			if (!this.data.device.property.stopbits) {
+				this.data.device.property.stopbits = 1;
+			}
+			if (!this.data.device.property.parity) {
+				this.data.device.property.parity = 'None';
+			}
+			if (!this.data.device.property.forceFC16) {
+				this.data.device.property.forceFC16 = false;
+			}
+			if (!this.data.device.property.timeout) {
+				this.data.device.property.timeout = (this.data.device.type === DeviceType.MQTTclient) ? 10000 : 2000;
+			}
+		}
 		if (this.data.device.type === DeviceType.REDIS) {
 			const opts = this.data.device?.property?.options;
 			this.redisOptions = (typeof opts === 'string')
-			  ? new RedisOptions()
-			  : (opts || new RedisOptions());
+				? new RedisOptions()
+				: (opts || new RedisOptions());
 		}
 		this.subscriptionHostInterfaces = this.hmiService.onHostInterfaces.subscribe(res => {
 			if (res.result) {
@@ -218,11 +245,23 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 			}
 			this.propertyLoading = false;
 		});
+		this.hmiService.onDeviceBrowseForDevices.pipe(
+			takeUntil(this.destroy$)
+		).subscribe(res => {
+			if (res.device !== this.data.device.id) {
+				return;
+			}
+			this.browseLoading = false;
+			this.ethernetIpDevices = res.result || [];
+			this.propertyError = res.error || '';
+		});
 		this.writeArgsTooltip = this.translateService.instant('device.property-redis-write-args-tooltip');
 		this.onDeviceTypeChanged();
 	}
 
 	ngOnDestroy() {
+		this.destroy$.next();
+		this.destroy$.complete();
 		try {
 			if (this.subscriptionDeviceProperty) {
 				this.subscriptionDeviceProperty.unsubscribe();
@@ -247,11 +286,28 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		if (this.data.device.type === DeviceType.REDIS) {
 			this.data.device.property.options = this.redisOptions;
 		}
+		if (this.data.device.type === DeviceType.SNMP) {
+			this.data.device.property.options = this.snmpOptions;
+		}
+	}
+
+	/**
+	 * SNMP options are stored in property.options, keep the defaults for the missing fields
+	 */
+	loadSnmpOptions() {
+		const opts = this.data.device?.property?.options;
+		this.snmpOptions = new SnmpOptions();
+		if (opts && typeof opts === 'object') {
+			Object.assign(this.snmpOptions, opts);
+		}
+		if (this.data.device.property && !this.data.device.property.port) {
+			this.data.device.property.port = '161';
+		}
 	}
 
 	onCheckOpcUaServer() {
 		this.propertyLoading = true;
-        this.propertyError = '';
+		this.propertyError = '';
 		this.hmiService.askDeviceProperty(this.data.device.property.address, this.data.device.type);
 	}
 
@@ -264,7 +320,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	onCheckOdbc() {
 		this.propertyLoading = true;
 		this.result = '';
-		this.hmiService.askDeviceProperty(<EndPointSettings> {
+		this.hmiService.askDeviceProperty(<EndPointSettings>{
 			address: this.data.device.property.address,
 			uid: this.security.username,
 			pwd: this.security.password,
@@ -285,20 +341,94 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		this.propertyLoading = false;
 	}
 
-	onDeviceTypeChanged() {
-		if (this.data.device.type === DeviceType.WebAPI ) {
-			this.pollingType = this.pollingWebApiType;
-		} else if (this.data.device.type === DeviceType.WebCam) {
-            this.pollingType = this.pollingWebCamType;
-        } else {
-			this.pollingType = this.pollingPlcType;
+	browseForEthernetIpDevices() {
+		this.browseLoading = true;
+		this.propertyError = '';
+		this.ethernetIpDevices = [];
+		this.hmiService.askDeviceBrowseForDevices(this.data.device.id);
+	}
+
+	selectEthernetIpDevice(device) {
+		if (device) {
+			this.data.device.property.address = device.socketAddress?.sin_addr || '';
+			this.data.device.name = device.productName || this.data.device.name;
 		}
 	}
 
+	onDeviceTypeChanged() {
+		if (this.data.device.type === DeviceType.WebAPI) {
+			this.pollingType = this.pollingWebApiType;
+		} else if (this.data.device.type === DeviceType.WebCam) {
+			this.pollingType = this.pollingWebCamType;
+		} else {
+			this.pollingType = this.pollingPlcType;
+		}
+		if (this.data.device.type === DeviceType.SNMP) {
+			this.loadSnmpOptions();
+		}
+		this.ensureGenericEthernetIPConfig();
+	}
+
+	private ensureGenericEthernetIPConfig() {
+		if (this.data.device.type !== DeviceType.GenericEthernetIP) {
+			return;
+		}
+		const modules = this.data.device.modules;
+		this.data.device.modules = Array.isArray(modules)
+			? Object.fromEntries(modules.filter(module => module?.id).map(module => [module.id, module]))
+			: (modules || {});
+		this.data.device.property = this.data.device.property || {};
+		this.data.device.property.ioport = parseInt(this.data.device.property.ioport) || 2222;
+	}
+
+	ethernetIpModules(): EthernetIPModule[] {
+		return Object.values(this.data.device.modules || {});
+	}
+
+	onAddEnipModule() {
+		this.editEnipModule(new EthernetIPModule(Utils.getGUID(ETHERNETIPMODULE_PREFIX)));
+	}
+
+	onEditEnipModule(module: EthernetIPModule) {
+		this.editEnipModule(module);
+	}
+
+	onRemoveEnipModule(module: EthernetIPModule) {
+		const dialogRef = this.dialog.open(ConfirmDialogComponent, {
+			disableClose: true,
+			data: { msg: this.translateService.instant('device.enip-module-remove-confirm', { name: module.name }) },
+			position: { top: '60px' }
+		});
+		dialogRef.afterClosed().pipe(takeUntil(this.destroy$)).subscribe(result => {
+			if (result) {
+				delete this.data.device.modules[module.id];
+			}
+		});
+	}
+
+	private editEnipModule(module: EthernetIPModule) {
+		const draft = Object.assign(new EthernetIPModule(module.id), module);
+		const dialogRef = this.dialog.open(DeviceEnipmoduleComponent, {
+			disableClose: true,
+			panelClass: 'app-device-enipmodule',
+			data: { module: draft },
+			position: { top: '60px' }
+		});
+		dialogRef.afterClosed().pipe(takeUntil(this.destroy$)).subscribe(result => {
+			if (result) {
+				this.data.device.modules = this.data.device.modules || {};
+				this.data.device.modules[result.id] = result;
+			}
+		});
+	}
+
 	isValid(device): boolean {
-        if (!device.name || !device.type) {
-            return false;
-        }
+		if (this.isToRemove) {
+			return true;
+		}
+		if (!device.name || !device.type) {
+			return false;
+		}
 		return (this.data.exist.find((n) => n === device.name)) ? false : true;
 	}
 
@@ -342,6 +472,16 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 				};
 				return result;
 			}
+		} else if (this.data.device.type === DeviceType.SNMP) {
+			// v1/v2c: pwd is the community, v3: uid user name, pwd authentication key, privKey privacy key
+			if (this.security.username || this.security.password || this.security.privKey) {
+				let result = <DeviceSecurityGeneral>{
+					uid: this.security.username,
+					pwd: this.security.password,
+					privKey: this.security.privKey
+				};
+				return result;
+			}
 		}
 		return null;
 	}
@@ -354,6 +494,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 			this.security.password = value.pwd;
 			this.security.clientId = value.clientId;
 			this.security.grant_type = value.gt;
+			this.security.privKey = value.privKey;
 			if (value.uid || value.pwd || value.clientId) {
 				this.panelProperty?.open();
 			}
@@ -366,9 +507,9 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		}
 	}
 
-    keyDownStopPropagation(event) {
-        event.stopPropagation();
-    }
+	keyDownStopPropagation(event) {
+		event.stopPropagation();
+	}
 
 	isWithPolling() {
 		if (this.data.device?.type === DeviceType.internal) {
@@ -421,4 +562,5 @@ interface DeviceSecurityGeneral {
 	cert: string;
 	pkey: string;
 	caCert: string;
+	privKey: string;
 }

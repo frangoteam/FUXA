@@ -40,6 +40,9 @@
         <div *ngSwitchCase="gaugeDialogType.Scheduler">
             <app-scheduler-property [data]="gaugeDialog.data" [reload]="reloadGaugeDialog" (onPropChanged)="onGaugeDialogChanged($event)"></app-scheduler-property>
         </div>
+        <div *ngSwitchCase="gaugeDialogType.Recipe">
+            <app-recipe-property [data]="gaugeDialog.data" [reload]="reloadGaugeDialog" (onPropChanged)="onGaugeDialogChanged($event)"></app-recipe-property>
+        </div>
     </div>
 </mat-drawer>
 <div id="svg_editor_container">
@@ -207,6 +210,10 @@
                                 (click)="setMode('own_ctrl-scheduler')">
                                 <span class="material-icon-tool material-icons" style="font-size: 23px;">schedule</span>
                             </div>
+                            <div class="svg-tool-button" matTooltip="{{'editor.controls-recipe' | translate}}" [ngClass]="{'svg-tool-active': isModeActive('own_ctrl-recipe')}"
+                                (click)="setMode('own_ctrl-recipe')">
+                                <span class="material-icon-tool material-icons" style="font-size: 23px;">receipt</span>
+                            </div>
                         </div>
                     </mat-expansion-panel>
                     <!-- SHAPES -->
@@ -262,6 +269,9 @@
             <!-- SVG-EDITOR -->
             <div [style.display]="(editorMode === editorModeType.SVG)?'block':'none' ">
                 <!-- RIGHT BAR -->
+                <!-- SVG-Edit focuses this off-screen bridge while editing text. Keep it
+                     outside collapsible panels so their display state cannot hide it. -->
+                <input id="text" type="text" size="35" />
                 <div class="svg-tools-fly" [style.display]="(isAnySelected)?'block':'none' " (mouseenter)="onFlyEnter()" (touchstart)="onFlyEnter()">
                     <mat-expansion-panel class="svg-workarea-fly-p" (opened)="panelPropertyIdOpenState = true" (closed)="panelPropertyIdOpenState = false" hideToggle="true"
                         expanded="true" style="display:none">
@@ -446,9 +456,6 @@
                                             </select>
                                         </div>
                                     </div>
-
-                                    <!-- Not visible, but still used -->
-                                    <input id="text" type="text" size="35" />
                                 </div>
                                 <div id="image_panel">
                                     <div class="svg-property-split2">
@@ -692,6 +699,24 @@
                                 <mat-icon aria-label="Show Hide Grid" *ngIf="!gridOn">grid_on</mat-icon>
                                 <mat-icon aria-label="Show Hide Grid" *ngIf="gridOn">grid_off</mat-icon>
                             </button>
+                            <button mat-button [matMenuTriggerFor]="moveStepMenu" #moveStepTrigger="matMenuTrigger"
+                                matTooltip="{{'editor.tools-movestep-title' | translate}}" class="move-step-btn">
+                                <mat-icon aria-hidden="true">swap_horiz</mat-icon>
+                                <span>{{moveStep}} px</span>
+                            </button>
+                            <mat-menu #moveStepMenu="matMenu" class="move-step-menu">
+                                <button mat-menu-item *ngFor="let step of moveStepOptions" (click)="onMoveStepChange(step)">
+                                    <mat-icon>{{moveStep === step ? 'check' : ''}}</mat-icon>
+                                    <span>{{step}} px</span>
+                                </button>
+                                <div class="move-step-custom" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()">
+                                    <span>{{'editor.tools-movestep-custom' | translate}}</span>
+                                    <input #customMoveStep type="number" min="1" step="1" [value]="moveStep"
+                                        (change)="onMoveStepChange(customMoveStep.value)"
+                                        (keydown.enter)="onCustomMoveStepEnter($event, customMoveStep.value, moveStepTrigger)" />
+                                    <span>px</span>
+                                </div>
+                            </mat-menu>
                             <div id="history_panel">
                                 <button mat-button id="tool_undo" matTooltip="{{'editor.tools-undo-title' | translate}}" class="main-btn">
                                     <mat-icon aria-label="Undo [Z]">undo</mat-icon>

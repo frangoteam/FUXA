@@ -27,7 +27,6 @@ import { LogsViewComponent } from './logs-view/logs-view.component';
 import { SidenavComponent } from './sidenav/sidenav.component';
 import { EditorComponent, DialogLinkProperty } from './editor/editor.component';
 import { LayoutPropertyComponent } from './editor/layout-property/layout-property.component';
-import { PluginsComponent } from './editor/plugins/plugins.component';
 import { AppSettingsComponent } from './editor/app-settings/app-settings.component';
 import { SetupComponent } from './editor/setup/setup.component';
 import { ChartConfigComponent } from './editor/chart-config/chart-config.component';
@@ -35,6 +34,7 @@ import { GraphConfigComponent } from './editor/graph-config/graph-config.compone
 import { CardConfigComponent } from './editor/card-config/card-config.component';
 import { AlarmViewComponent } from './alarms/alarm-view/alarm-view.component';
 import { AlarmListComponent } from './alarms/alarm-list/alarm-list.component';
+import { AlarmImportDialogComponent } from './alarms/alarm-list/alarm-import-dialog/alarm-import-dialog.component';
 import { AlarmPropertyComponent } from './alarms/alarm-property/alarm-property.component';
 import { NotificationListComponent } from './notifications/notification-list/notification-list.component';
 import { NotificationPropertyComponent } from './notifications/notification-property/notification-property.component';
@@ -46,6 +46,7 @@ import { LanguageTextListComponent } from './language/language-text-list/languag
 import { LabComponent } from './lab/lab.component';
 import { DeviceComponent } from './device/device.component';
 import { DevicePropertyComponent } from './device/device-property/device-property.component';
+import { DeviceEnipmoduleComponent } from './device/device-enipmodule/device-enipmodule.component';
 import { TagOptionsComponent } from './device/tag-options/tag-options.component';
 import { TopicPropertyComponent } from './device/topic-property/topic-property.component';
 import { DeviceListComponent } from './device/device-list/device-list.component';
@@ -88,7 +89,7 @@ import { LibImagesComponent } from './resources/lib-images/lib-images.component'
 import { DialogDraggableDirective } from './_directives/dialog-draggable.directive';
 import { ModalPositionCache } from './_directives/modal-position.cache';
 import { DraggableDirective } from './_directives/ngx-draggable.directive';
-import { NumberOnlyDirective, NumberOrNullOnlyDirective } from './_directives/number.directive';
+import { NumberOnlyDirective, NumberOrNullOnlyDirective, NonNegativeIntegerOnlyDirective } from './_directives/number.directive';
 import { LazyForDirective } from './_directives/lazyFor.directive';
 
 import { GaugesManager } from './gauges/gauges.component';
@@ -132,6 +133,7 @@ import { PipePropertyComponent } from './gauges/controls/pipe/pipe-property/pipe
 import { PipeComponent } from './gauges/controls/pipe/pipe.component';
 import { SliderComponent } from './gauges/controls/slider/slider.component';
 import { SliderPropertyComponent } from './gauges/controls/slider/slider-property/slider-property.component';
+import { ButtonActionPropertyComponent } from './gauges/controls/html-button/button-action-property/button-action-property.component';
 import { HtmlSwitchPropertyComponent } from './gauges/controls/html-switch/html-switch-property/html-switch-property.component';
 
 import { NgxUplotComponent } from './gui-helpers/ngx-uplot/ngx-uplot.component';
@@ -190,6 +192,7 @@ import { TagPropertyEditOpcuaComponent } from './device/tag-property/tag-propert
 import { TagPropertyEditBacnetComponent } from './device/tag-property/tag-property-edit-bacnet/tag-property-edit-bacnet.component';
 import { TagPropertyEditWebapiComponent } from './device/tag-property/tag-property-edit-webapi/tag-property-edit-webapi.component';
 import { TagPropertyEditEthernetipComponent } from './device/tag-property/tag-property-edit-ethernetip/tag-property-edit-ethernetip.component';
+import { TagPropertyEditGenericEthernetIPComponent } from './device/tag-property/tag-property-edit-generic-ethernetip/tag-property-edit-generic-ethernetip.component';
 import { ViewPropertyComponent } from './editor/view-property/view-property.component';
 import { ResizeDirective } from './_directives/resize.directive';
 import { EditorViewsListComponent } from './editor/editor-views-list/editor-views-list.component';
@@ -235,6 +238,20 @@ import { ApiKeysListComponent } from './apikeys/api-keys-list/api-keys-list.comp
 import { ApiKeyPropertyComponent } from './apikeys/api-key-property/api-key-property.component';
 import { TagPropertyEditRedisComponent } from './device/tag-property/tag-property-edit-redis/tag-property-edit-redis.component';
 import { TagPropertyRedisScanComponent } from './device/tag-property/tag-property-edit-redis/tag-property-redis-scan/tag-property-redis-scan.component';
+import { TagPropertyEditSnmpComponent } from './device/tag-property/tag-property-edit-snmp/tag-property-edit-snmp.component';
+import { TagPropertySnmpScanComponent } from './device/tag-property/tag-property-edit-snmp/tag-property-snmp-scan/tag-property-snmp-scan.component';
+import { OnboardingWizardComponent } from './editor/onboarding-wizard/onboarding-wizard.component';
+import { PluginsListComponent } from './plugins/plugins-list/plugins-list.component';
+import { SectionMessageDialogComponent } from './editor/section-message-dialog/section-message-dialog.component';
+import { ArMarkerListComponent } from './ar/ar-marker-list/ar-marker-list.component';
+import { ArMarkerPropertyComponent } from './ar/ar-marker-property/ar-marker-property.component';
+import { ArViewComponent } from './ar/ar-view/ar-view.component';
+import { RecipeListComponent } from './recipes/recipe-list/recipe-list.component';
+import { RecipeEditorComponent } from './recipes/recipe-editor/recipe-editor.component';
+import { RecipeProgressComponent } from './recipes/recipe-progress/recipe-progress.component';
+import { HtmlRecipeViewComponent, HtmlRecipeComponent } from './gauges/controls/html-recipe/html-recipe.component';
+import { HtmlRecipeNewDialogComponent } from './gauges/controls/html-recipe/html-recipe-new-dialog/html-recipe-new-dialog.component';
+import { RecipePropertyComponent } from './gauges/controls/html-recipe/recipe-property/recipe-property.component';
 
 export function createTranslateLoader(http: HttpClient) {
     return new TranslateHttpLoader(http, './assets/i18n/', '.json');
@@ -264,16 +281,17 @@ export const myCustomTooltipDefaults: MatTooltipDefaultOptions = {
         TagPropertyEditBacnetComponent,
         TagPropertyEditWebapiComponent,
         TagPropertyEditEthernetipComponent,
+        TagPropertyEditGenericEthernetIPComponent,
         TagPropertyEditADSclientComponent,
         TagPropertyEditGpioComponent,
         TagPropertyEditMelsecComponent,
         TagOptionsComponent,
         TopicPropertyComponent,
         DevicePropertyComponent,
+        DeviceEnipmoduleComponent,
         DeviceWebapiPropertyDialogComponent,
         LayoutPropertyComponent,
         TagsIdsConfigComponent,
-        PluginsComponent,
         AppSettingsComponent,
         SetupComponent,
         LayoutMenuItemPropertyComponent,
@@ -310,6 +328,7 @@ export const myCustomTooltipDefaults: MatTooltipDefaultOptions = {
         PipePropertyComponent,
         SliderPropertyComponent,
         HtmlSwitchPropertyComponent,
+        ButtonActionPropertyComponent,
         ShapesComponent,
         ProcEngComponent,
         ApeShapesComponent,
@@ -334,6 +353,7 @@ export const myCustomTooltipDefaults: MatTooltipDefaultOptions = {
         NumberOnlyDirective,
         StopInputPropagationDirective,
         NumberOrNullOnlyDirective,
+        NonNegativeIntegerOnlyDirective,
         NgxFabButtonComponent,
         NgxFabItemButtonComponent,
         TreetableComponent,
@@ -345,6 +365,7 @@ export const myCustomTooltipDefaults: MatTooltipDefaultOptions = {
         GraphConfigComponent,
         CardConfigComponent,
         AlarmListComponent,
+        AlarmImportDialogComponent,
         AlarmViewComponent,
         AlarmPropertyComponent,
         NotificationListComponent,
@@ -419,6 +440,21 @@ export const myCustomTooltipDefaults: MatTooltipDefaultOptions = {
         ApiKeyPropertyComponent,
         TagPropertyEditRedisComponent,
         TagPropertyRedisScanComponent,
+        TagPropertyEditSnmpComponent,
+        TagPropertySnmpScanComponent,
+        OnboardingWizardComponent,
+        PluginsListComponent,
+        SectionMessageDialogComponent,
+        ArMarkerListComponent,
+        ArMarkerPropertyComponent,
+        ArViewComponent,
+        RecipeListComponent,
+        RecipeEditorComponent,
+        RecipeProgressComponent,
+        HtmlRecipeViewComponent,
+        HtmlRecipeComponent,
+        HtmlRecipeNewDialogComponent,
+        RecipePropertyComponent
     ],
     bootstrap: [AppComponent], imports: [BrowserModule,
         FormsModule,

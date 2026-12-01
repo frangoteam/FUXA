@@ -57,7 +57,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                                     client.setID(parseInt(data.property.slaveid));
                                 }
                                 // set a timout for requests default is null (no timeout)
-                                client.setTimeout(2000);
+                                client.setTimeout(data.property.timeout || 2000);
                                 logger.info(`'${data.name}' connected!`, true);
                                 _emitStatus('connect-ok');
                                 resolve();
@@ -152,7 +152,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         readVarsfnc.push(await _readMemory(parseInt(tokenizedAddress.address), memory[memaddr].Start, memory[memaddr].MaxSize, Object.values(memory[memaddr].Items)));
                         readVarsfnc.push(await delay(data.property.delay || 10));
                     } catch (err) {
-                        logger.error(`'${data.name}' _readMemory error! ${err}`);
+                        logger.error(`'${data.name}' _readMemory error! ${formatError(err)}`);
                     }
                 }
             } else {
@@ -161,7 +161,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         readVarsfnc.push(await _readMemory(getMemoryAddress(parseInt(memaddr), false), mixItemsMap[memaddr].Start, mixItemsMap[memaddr].MaxSize, Object.values(mixItemsMap[memaddr].Items)));
                         readVarsfnc.push(await delay(data.property.delay || 10));
                     } catch (err) {
-                        logger.error(`'${data.name}' _readMemory error! ${err}`);
+                        logger.error(`'${data.name}' _readMemory error! ${formatError(err)}`);
                     }
                 }
             }
@@ -269,7 +269,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                     mixItemsMap[lastStart].MaxSize = lastAdrSize - lastStart;
                     mixItemsMap[lastStart].Items = getMemoryItems(memory[lastMemAdr].Items, mixItemsMap[lastStart].Start, mixItemsMap[lastStart].MaxSize);
                 }
-                nextAdr = 1 + adr + stepsMap[key].size;
+                nextAdr = adr + stepsMap[key].size;
             } catch (err) {
                 logger.error(`'${data.name}' load error! ${err}`);
             }
@@ -345,13 +345,13 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                             logger.error(`'${data.tags[sigid].name}' setValue script error, returned buffer invalid must be mod 2`);
                             return false;
                         }
-                        val = [];
-                        for (let i = 0; i < bufVal.length;) {
-                            val.push(bufVal.readUInt16BE(i));
-                            i = i + 2;
-                        }
+                        val = Buffer.from(bufVal);
                     } else {
-                        val = bufVal;
+                        val = _formatScriptValue(data.tags[sigid], bufVal);
+                        if (val === undefined) {
+                            logger.error(`'${data.tags[sigid].name}' setValue script error, returned value invalid (${_describeValue(bufVal)}), must be a number or a byte array`);
+                            return false;
+                        }
                     }
                 } catch (error) {
                     logger.error(`'${data.tags[sigid].name}' setValue script error! ${error.toString()}`);
@@ -389,17 +389,11 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
 
                 _checkWorking(true);
 
-                await _writeMemory(parseInt(memaddr), offset, val).then(result => {
-                    logger.info(`'${data.name}' setValue(${sigid}, ${value})`, true, true);
-                }, reason => {
-                    if (reason && reason.stack) {
-                        logger.error(`'${data.name}' _writeMemory error! ${reason.stack}`);
-                    } else {
-                        logger.error(`'${data.name}' _writeMemory error! ${reason}`);
-                    }
-                });
+                await _writeMemory(parseInt(memaddr), offset, val);
+                logger.info(`'${data.name}' setValue(${sigid}, ${value})`, true, true);
             } catch (err) {
                 logger.error(`'${data.name}' setValue error! ${err}`);
+                return false;
             } finally {
                 _checkWorking(false);
                 if (!utils.isNullOrUndefined(socketRelease)) {
@@ -567,7 +561,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         });
                     }
                     resolve(vars);
-                }, reason => {
+                }).catch(reason => {
                     reject(reason);
                 });
             } else if (memoryAddress === ModbusMemoryAddress.DigitalInputs) {          // Digital Inputs (Read 100001-165536)
@@ -582,26 +576,22 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         });
                     }
                     resolve(vars);
-                }, reason => {
+                }).catch(reason => {
                     reject(reason);
                 });
             } else if (memoryAddress === ModbusMemoryAddress.InputRegisters) {          // Input Registers (Read  300001-365536)
                 client.readInputRegisters(start, size).then(res => {
                     if (res.data) {
                         vars.map(v => {
-                            try {
-                                let byteoffset = (v.offset - start) * 2;
-                                let buffer = Buffer.from(res.buffer.slice(byteoffset, byteoffset + datatypes[v.type].bytes))
-                                let value = datatypes[v.type].parser(buffer);
-                                v.changed = value !== v.rawValue;
-                                v.rawValue = value;
-                            } catch (err) {
-                                console.error(err);
-                            }
+                            let byteoffset = (v.offset - start) * 2;
+                            let buffer = Buffer.from(res.buffer.slice(byteoffset, byteoffset + datatypes[v.type].bytes))
+                            let value = datatypes[v.type].parser(buffer);
+                            v.changed = value !== v.rawValue;
+                            v.rawValue = value;
                         });
                     }
                     resolve(vars);
-                }, reason => {
+                }).catch(reason => {
                     reject(reason);
                 });
             } else if (memoryAddress === ModbusMemoryAddress.HoldingRegisters) {          // Holding Registers (Read/Write  400001-465535)
@@ -616,7 +606,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         });
                     }
                     resolve(vars);
-                }, reason => {
+                }).catch(reason => {
                     console.error(reason);
                     reject(reason);
                 });
@@ -624,6 +614,53 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                 reject();
             }
         });
+    }
+
+    /**
+     * Normalize the value returned by a scale write script
+     * Buffer is written as is, number (or numeric string) of a multi-register type is formatted
+     * with the Tag type (byte/word order), Coil, Bool and String are passed as before
+     * return undefined if the value can't be written
+     * @param {*} tag
+     * @param {*} value
+     */
+    var _formatScriptValue = function (tag, value) {
+        if (Buffer.isBuffer(value)) {
+            return value;
+        }
+        if (utils.isNullOrUndefined(value)) {
+            return undefined;
+        }
+        const datatype = datatypes[tag.type];
+        if (parseInt(tag.memaddress) === ModbusMemoryAddress.CoilStatus || !datatype || tag.type === 'Bool' || tag.type === 'String') {
+            return value;
+        }
+        let num = value;
+        if (typeof value === 'boolean') {
+            num = Number(value);
+        } else if (typeof value === 'string' && value.trim() !== '') {
+            num = Number(value);
+        }
+        if (typeof num !== 'number' || !Number.isFinite(num)) {
+            return undefined;
+        }
+        if (datatype.WordLen > 1) {
+            return datatype.formatter(num);
+        }
+        return num;
+    }
+
+    var _describeValue = function (value) {
+        if (value === null) {
+            return 'null';
+        }
+        if (typeof value === 'number') {
+            return `number ${value}`;
+        }
+        if (typeof value === 'string') {
+            return `string ${JSON.stringify(value)}`;
+        }
+        return typeof value;
     }
 
     /**
@@ -646,6 +683,10 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
             } else if (memoryAddress === ModbusMemoryAddress.InputRegisters) {          // Input Registers (Read  300001-365536)
                 reject();
             } else if (memoryAddress === ModbusMemoryAddress.HoldingRegisters) {
+                if (utils.isNullOrUndefined(value)) {
+                    reject(new Error('invalid value to write'));
+                    return;
+                }
                 // Utiliser forceFC16 depuis la config du device
                 if (value.length > 2 || data.property.forceFC16) {
                     client.writeRegisters(start, value).then(res => {
@@ -859,12 +900,18 @@ module.exports = {
         // deviceCloseTimeout = settings.deviceCloseTimeout || 15000;
     },
     create: function (data, logger, events, manager, runtime) {
-        try { ModbusRTU = require('modbus-serial'); } catch { }
-        if (!ModbusRTU && manager) { try { ModbusRTU = manager.require('modbus-serial'); } catch { } }
-        if (!ModbusRTU) return null;
+        if (!loadModbusLib(manager)) return null;
         return new MODBUSclient(data, logger, events, runtime);
     },
     ModbusTypes: ModbusTypes
+}
+
+function loadModbusLib(manager) {
+    if (!ModbusRTU) {
+        try { ModbusRTU = require('modbus-serial'); } catch { }
+        if (!ModbusRTU && manager) { try { ModbusRTU = manager.require('modbus-serial'); } catch { } }
+    }
+    return !!ModbusRTU;
 }
 
 function MemoryItem(type, offset) {
@@ -878,4 +925,28 @@ function MemoryItems() {
     this.Start = 65536;
     this.MaxSize = 0;
     this.Items = {};
+}
+
+function formatError(error) {
+    if (error instanceof Error) {
+        return error.stack || error.message;
+    }
+    if (typeof error === 'string') {
+        return error;
+    }
+    if (error && typeof error === 'object') {
+        const details = [];
+        if (error.message) {
+            details.push(String(error.message));
+        }
+        for (const [key, value] of Object.entries(error)) {
+            if (key !== 'message' && value !== null && ['string', 'number', 'boolean'].includes(typeof value)) {
+                details.push(`${key}=${value}`);
+            }
+        }
+        if (details.length) {
+            return details.join(' ');
+        }
+    }
+    return String(error);
 }

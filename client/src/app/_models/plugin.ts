@@ -7,6 +7,7 @@ export class Plugin {
     pkg: boolean;
     dinamic: boolean;
     group: string;
+    canRemove: boolean;
 }
 
 export enum PluginType {
@@ -16,8 +17,11 @@ export enum PluginType {
     Raspberry = 'Raspberry',
     SiemensS7 = 'SiemensS7',
     EthernetIP = 'EthernetIP',
+    GenericEthernetIP = 'GenericEthernetIP',
+    OmronEthernetIP = 'OmronEthernetIP',
     MELSEC = 'MELSEC',
-    REDIS = 'REDIS'
+    REDIS = 'REDIS',
+    SNMP = 'SNMP'
 }
 
 export enum PluginGroupType {

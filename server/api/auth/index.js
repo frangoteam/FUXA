@@ -5,6 +5,10 @@
 var express = require('express');
 const jwt = require('jsonwebtoken');
 const authJwt = require('../jwt-helper');
+const localProvider = require('../../runtime/auth/providers/local.provider');
+
+// In order to work under a reverse proxy, I import the BASE PATH
+const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/+$/, '');
 
 var runtime;
 var secretCode;
@@ -12,6 +16,7 @@ var tokenExpiresIn;
 var enableRefreshCookieAuth = false;
 var refreshTokenExpiresIn = '7d';
 const refreshCookieName = 'fuxa_refresh';
+const nodeRedAuthCookieName = 'nodered_auth';
 
 function parseExpiresToMs(expiresIn) {
     if (expiresIn === undefined || expiresIn === null) {
@@ -47,29 +52,53 @@ function getCookieValue(req, name) {
 }
 
 function buildAccessToken(user) {
-    return jwt.sign({ id: user.username, groups: user.groups, roles: extractRoles(user.info) }, secretCode, { expiresIn: tokenExpiresIn });
+    const payload = { id: user.username, groups: user.groups, roles: extractRoles(user.info) };
+    const source = getIdentitySource(user.info);
+    if (source) {
+        payload.src = source;
+    }
+    return jwt.sign(payload, secretCode, { expiresIn: tokenExpiresIn });
 }
 
 function buildRefreshToken(user) {
-    return jwt.sign({ id: user.username, groups: user.groups, roles: extractRoles(user.info), type: 'refresh' }, secretCode, { expiresIn: refreshTokenExpiresIn });
+    // Local users: the refresh token carries only the identity, groups/roles are re-read from storage.
+    // External users (ex. AD) are not in the local storage: keep the claims resolved at sign-in,
+    // re-resolved from the provider only if enabled (auth.ad.refreshIdentity).
+    const payload = { id: user.username, type: 'refresh' };
+    const source = getIdentitySource(user.info);
+    if (source) {
+        payload.src = source;
+        payload.groups = user.groups;
+        payload.roles = extractRoles(user.info);
+    }
+    return jwt.sign(payload, secretCode, { expiresIn: refreshTokenExpiresIn });
 }
 
-function extractRoles(info) {
+function parseInfo(info) {
     if (!info) {
-        return [];
+        return null;
     }
     if (typeof info === 'string') {
         try {
-            const parsed = JSON.parse(info);
-            return Array.isArray(parsed.roles) ? parsed.roles : [];
+            return JSON.parse(info);
         } catch (err) {
-            return [];
+            return null;
         }
     }
-    if (typeof info === 'object') {
-        return Array.isArray(info.roles) ? info.roles : [];
-    }
-    return [];
+    return typeof info === 'object' ? info : null;
+}
+
+function extractRoles(info) {
+    const parsed = parseInfo(info);
+    return parsed && Array.isArray(parsed.roles) ? parsed.roles : [];
+}
+
+/**
+ * Return the external identity source (ex. 'ad'), null for local users
+ */
+function getIdentitySource(info) {
+    const parsed = parseInfo(info);
+    return parsed && typeof parsed.source === 'string' && parsed.source !== 'local' ? parsed.source : null;
 }
 
 function setRefreshCookie(res, token) {
@@ -78,7 +107,7 @@ function setRefreshCookie(res, token) {
         httpOnly: true,
         sameSite: 'lax',
         secure: !!runtime?.settings?.https,
-        path: '/api/refresh'
+        path: BASE_PATH + '/api/refresh'
     };
     if (maxAge) {
         options.maxAge = maxAge;
@@ -87,7 +116,87 @@ function setRefreshCookie(res, token) {
 }
 
 function clearRefreshCookie(res) {
-    res.clearCookie(refreshCookieName, { path: '/api/refresh' });
+    res.clearCookie(refreshCookieName, {
+        path: BASE_PATH + '/api/refresh'
+    });
+}
+
+function clearNodeRedAuthCookie(res) {
+    res.clearCookie(nodeRedAuthCookieName, {
+        path: BASE_PATH + '/nodered',
+        sameSite: 'lax'
+    });
+    res.clearCookie(nodeRedAuthCookieName, {
+        path: BASE_PATH || '/',
+        sameSite: 'lax'
+    });
+}
+
+function sendInvalidSignInResponse(res) {
+    res.status(401).json({ status: 'error', message: 'Invalid email/password!!!', data: null });
+}
+
+function getLogoutUser(req) {
+    const accessToken = req.headers['x-access-token'];
+    if (accessToken) {
+        try {
+            const decoded = jwt.verify(accessToken, secretCode, { ignoreExpiration: true });
+            if (typeof decoded.id === 'string' && decoded.id && decoded.id !== 'guest' && decoded.type !== 'refresh') {
+                return { username: decoded.id };
+            }
+        } catch (err) {
+            // Logout must still clear cookies when the access token is expired or invalid.
+        }
+    }
+
+    const refreshToken = getCookieValue(req, refreshCookieName);
+    if (refreshToken) {
+        try {
+            const decoded = jwt.verify(refreshToken, secretCode);
+            if (decoded.type === 'refresh' && typeof decoded.id === 'string' && decoded.id && decoded.id !== 'guest') {
+                return { username: decoded.id };
+            }
+        } catch (err) {
+            // Do not trust an invalid refresh cookie for user attribution.
+        }
+    }
+
+    return {};
+}
+
+/**
+ * Authenticate with the configured provider (runtime.auth), local users if not available
+ */
+function authenticateUser(credentials) {
+    if (runtime.auth && typeof runtime.auth.authenticate === 'function') {
+        return runtime.auth.authenticate(credentials);
+    }
+    return localProvider.create({ runtime }).authenticate(credentials);
+}
+
+/**
+ * Resolve the identity for the refresh token, null if not valid anymore (ex. user removed)
+ */
+async function getRefreshIdentity(decoded) {
+    let identity = null;
+    try {
+        if (runtime.auth && typeof runtime.auth.refreshIdentity === 'function') {
+            identity = await runtime.auth.refreshIdentity({ username: decoded.id, groups: decoded.groups, roles: decoded.roles });
+        } else {
+            identity = await localProvider.create({ runtime }).refreshIdentity({ username: decoded.id });
+        }
+    } catch (err) {
+        runtime.logger.error(`api refresh: user lookup failed ${err}`);
+    }
+    if (!identity && decoded.src && runtime.settings?.auth?.ad?.refreshIdentity !== true) {
+        // external identity not re-resolved from the provider: keep the claims signed at sign-in
+        identity = {
+            fullname: decoded.id,
+            groups: decoded.groups,
+            info: JSON.stringify({ roles: Array.isArray(decoded.roles) ? decoded.roles : [], source: decoded.src })
+        };
+    }
+    return identity;
 }
 
 module.exports = {
@@ -115,8 +224,15 @@ module.exports = {
          * Sign In with User credentials
          */
         authApp.post('/api/signin', async function (req, res, next) {
+            // Bind the attempt to a username: without it the storage lookup would
+            // fall back to every user and authenticate against the first row.
+            if (!req.body || typeof req.body.username !== 'string' || !req.body.username.trim()) {
+                sendInvalidSignInResponse(res);
+                runtime.logger.error('api post signin: missing username');
+                return;
+            }
             try {
-                const userInfo = await runtime.auth.authenticate(req.body);
+                const userInfo = await authenticateUser(req.body);
                 const token = buildAccessToken(userInfo);
                 if (enableRefreshCookieAuth) {
                     const refreshToken = buildRefreshToken(userInfo);
@@ -134,15 +250,12 @@ module.exports = {
                     }
                 });
                 runtime.logger.info('api-signin: ' + userInfo.username + ' ' + userInfo.fullname + ' ' + userInfo.groups);
+                runtime.events?.emit('access:login', { username: userInfo.username, fullname: userInfo.fullname });
             } catch (err) {
-                if (err.status === 401) {
-                    res.status(401).json({ status: 'error', message: 'Invalid email/password!!!', data: null });
+                // Same response for unknown users and bad passwords (no user enumeration)
+                if (err.status === 401 || err.status === 404) {
+                    sendInvalidSignInResponse(res);
                     runtime.logger.error('api post signin: Invalid email/password!!!');
-                    return;
-                }
-                if (err.status === 404) {
-                    res.status(404).end();
-                    runtime.logger.error('api post signin: Not Found!');
                     return;
                 }
                 if (err.code) {
@@ -173,18 +286,17 @@ module.exports = {
                     return res.status(401).json({ status: 'error', message: 'Invalid refresh token' });
                 }
 
-                let userData = null;
-                try {
-                    userData = await runtime.auth.refreshIdentity({ username: decoded.id, groups: decoded.groups, roles: decoded.roles });
-                } catch (err) {
-                    runtime.logger.error(`api refresh: user lookup failed ${err}`);
+                const userData = await getRefreshIdentity(decoded);
+                if (!userData) {
+                    clearRefreshCookie(res);
+                    return res.status(401).json({ status: 'error', message: 'Invalid refresh token' });
                 }
 
                 const user = {
                     username: decoded.id,
-                    fullname: userData?.fullname,
-                    groups: userData?.groups ?? decoded.groups,
-                    info: userData?.info || JSON.stringify({ roles: Array.isArray(decoded.roles) ? decoded.roles : [] })
+                    fullname: userData.fullname,
+                    groups: userData.groups,
+                    info: userData.info
                 };
 
                 const newAccessToken = buildAccessToken(user);
@@ -215,6 +327,11 @@ module.exports = {
         authApp.post('/api/signout', function (req, res, next) {
             if (enableRefreshCookieAuth) {
                 clearRefreshCookie(res);
+            }
+            clearNodeRedAuthCookie(res);
+            const logoutUser = getLogoutUser(req);
+            if (logoutUser.username) {
+                runtime.events.emit('access:logout', logoutUser);
             }
             res.status(204).end();
         });
