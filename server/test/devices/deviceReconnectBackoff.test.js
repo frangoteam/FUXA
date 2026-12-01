@@ -95,7 +95,7 @@ describe('Device reconnect backoff', function () {
             events: new EventEmitter(),
             plugins: { manager: {} },
             project: { getDeviceProperty() {} },
-            settings: { daqEnabled: false }
+            settings: { daqEnabled: false, deviceStaleReadWatchdog: !!options.watchdog }
         });
         device.load(data);
         current = { device, state, errors, warns };
@@ -133,21 +133,18 @@ describe('Device reconnect backoff', function () {
         assert.equal(f.state.connects, 3, 'retry after 10s');
     });
 
-    it('opens the circuit after three failures', async function () {
+    it('caps the backoff at 30s and never quarantines a device that fails to connect', async function () {
         const f = build();
         f.device.start();
         await flush();
-        await advance(f, 5000);
-        await advance(f, 10000);
-        assert.equal(f.state.connects, 3, 'three attempts before the circuit opens');
-        assert.ok(f.warns.some(w => w.includes('circuit open')), 'circuit open is logged');
-
-        // Both the backoff (20s) and a chunk of the quarantine (60s) still hold.
-        await advance(f, 30000);
-        assert.equal(f.state.connects, 3, 'no attempt while the circuit is open');
-
-        await advance(f, 35000);
-        assert.equal(f.state.connects, 4, 'retry after the quarantine expires');
+        // 5s, 10s, 20s, 30s, 30s, 30s
+        for (const wait of [5000, 10000, 20000, 30000, 30000, 30000]) {
+            await advance(f, wait - 5000);
+            const before = f.state.connects;
+            await advance(f, 5000);
+            assert.equal(f.state.connects, before + 1, `retry after ${wait / 1000}s`);
+        }
+        assert.ok(!f.warns.some(w => w.includes('circuit open')), 'connect failures do not open the circuit');
     });
 
     it('resets the backoff after a successful connection', async function () {
@@ -188,8 +185,20 @@ describe('Device reconnect backoff', function () {
         assert.equal(f.state.connects, 3, 'stop() clears the pending backoff');
     });
 
+    it('does not run the stale-read watchdog unless enabled', async function () {
+        const f = build({ staleReads: true });
+        f.state.fail = false;
+        f.device.start();
+        await flush();
+        for (let i = 0; i < 10; i++) {
+            await advance(f, 5000);
+        }
+        assert.equal(f.state.disconnects, 0, 'a connected device is never disconnected');
+        assert.equal(f.state.connects, 1);
+    });
+
     it('forces a reconnect when a connected device stops answering', async function () {
-        const f = build();
+        const f = build({ watchdog: true });
         f.state.fail = false;
         f.device.start();
         await flush();
@@ -209,7 +218,7 @@ describe('Device reconnect backoff', function () {
         // The PLC accepts the TCP/ISO connection but never answers a read: a bare
         // successful connect must not reset the backoff, otherwise the device would
         // reconnect forever and the circuit would never open.
-        const f = build({ staleReads: true });
+        const f = build({ watchdog: true, staleReads: true });
         f.state.fail = false;
         f.device.start();
         await flush();
@@ -251,7 +260,7 @@ describe('Device reconnect backoff', function () {
     it('does not force a reconnect when the device is polled on demand', async function () {
         // WebCam and similar devices are read on request (polling disabled); they
         // rewrite lastRead themselves, so the stale-read guard must stay out.
-        const f = build({ staleReads: true, polling: -1 });
+        const f = build({ watchdog: true, staleReads: true, polling: -1 });
         f.state.fail = false;
         f.device.start();
         await flush();

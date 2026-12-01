@@ -31,7 +31,7 @@ var SERVER_POLLING_INTERVAL = 1000;             // with DAQ enabled, will be sav
 var DEVICE_POLLING_INTERVAL = 3000;             // with DAQ enabled, will be saved only changed values in this interval
 var DISABLE_POLLING_INTERVAL = -1;              // disable polling
 var RECONNECT_BACKOFF_BASE = 5000;              // 5s - first reconnect delay after a failure
-var RECONNECT_BACKOFF_MAX = 60000;              // 60s - upper bound of the exponential backoff
+var RECONNECT_BACKOFF_MAX = 30000;              // 30s - upper bound of the exponential backoff
 var STUCK_READ_CONSECUTIVE_LIMIT = 3;           // consecutive OFF checks before forcing a reconnect
 var CIRCUIT_FAILURE_THRESHOLD = 3;              // failure episodes before the circuit opens (quarantine)
 var CIRCUIT_QUARANTINE_BASE = 60000;            // 60s - first quarantine of the circuit breaker
@@ -66,6 +66,7 @@ function Device(data, runtime) {
     var failureEpisodes = 0;                                // Circuit breaker: failure episodes
     var quarantineUntil = 0;                                // Circuit breaker: no connection attempts until
     var quarantineBackoff = 0;                              // Circuit breaker: current quarantine (ms)
+    var staleReadWatchdog = !!(runtime.settings && runtime.settings.deviceStaleReadWatchdog); // Opt-in stale-read guard
     var comm;                                               // Interface to OPCUA/S7/.. Device
                                                             // required: connect, disconnect, isConnected, polling, init, load, getValue,
                                                             // getValues, getStatus, setValue, bindAddDaq, getTagProperty,
@@ -268,16 +269,16 @@ function Device(data, runtime) {
                         return;
                     }
                     logger.error(`'${property.name}' connect error! ${err} (${tryToConnect})`);
-                    circuitRecordFailure();
                     if (tryToConnect++ > 3) {
                         tryToConnect = 0;
                         self.disconnect().catch(function (e) {
                             logger.warn(`'${property.name}' disconnect after repeated connect errors failed: ${e}`);
                         });
                     }
-                    // Exponential backoff: 5s -> 10s -> 20s -> 40s -> 60s (cap)
+                    // Exponential backoff: 5s -> 10s -> 20s -> 30s (cap), measured from the start
+                    // of the attempt (counting from the failure would add one 5s check each time)
                     reconnectBackoff = reconnectBackoff === 0 ? RECONNECT_BACKOFF_BASE : Math.min(reconnectBackoff * 2, RECONNECT_BACKOFF_MAX);
-                    nextReconnectTime = Date.now() + reconnectBackoff;
+                    nextReconnectTime = nowMs + reconnectBackoff;
                 }).finally(() => {
                     // Only the attempt that still owns the slot may release it: stop() keeps
                     // connectInFlight set so a late settle cannot hide a new attempt, and a
@@ -321,7 +322,7 @@ function Device(data, runtime) {
         // Only with polling active (a device polled on demand, e.g. WebCam, rewrites
         // lastRead itself and would be disconnected forever) and never for the
         // internal server or for drivers that manage their own reconnection.
-        if (data.type !== DeviceEnum.FuxaServer && devicePolling && lastRead > 0
+        if (staleReadWatchdog && data.type !== DeviceEnum.FuxaServer && devicePolling && lastRead > 0
             && STALE_READ_SELF_MANAGED.indexOf(data.type) < 0) {
             if (connectionStatus === ConnectionStatusEnum.OFF) {
                 consecutiveOffChecks++;
