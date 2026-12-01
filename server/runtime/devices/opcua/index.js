@@ -27,6 +27,16 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
     var getProperty = null;             // Function to ask property (security)
     var lastTimestampValue;             // Last Timestamp of asked values
     var tagsIdMap = {};                 // Map of tag id with opc nodeId
+    var activeTags = {};                // Tag ids monitored on the current subscription (cleared on disconnect)
+    var failedTags = 0;                 // Tags the last monitor attempt could not monitor
+    var lastMonitorAttempt = 0;         // When the last monitor attempt started
+    var retrying = false;               // A retry of the failed tags is running
+    const MONITOR_RETRY_MS = 30000;     // How often failed tags are tried again while the rest publish
+    const MONITOR_TIMEOUT_MS = 10000;   // node-opcua can leave a monitor() call unsettled when the session closes
+    // A monitor() error of the session or its channel, not of the node: the session is unusable even when
+    // node-opcua's keepalive has not reported it, which happened after a network outage on a test rig.
+    const SESSION_ERROR = /BadSession|BadSecureChannel|BadConnection|BadNotConnected|BadServerHalted|BadCommunicationError|BadTooManySessions/;
+    var self = this;
     /**
      * Connect the client to OPC UA server
      * Open Session, Create Subscription, Emit connection status, Clear the memory Tags value
@@ -150,6 +160,13 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
                 if (err) {
                     logger.error(`'${data.name}' disconnect failure! ${err}`);
                 }
+                // the old session and subscription are dead: keeping them made _startMonitor fail for every tag on every retry
+                the_session = null;
+                the_subscription = null;
+                // their monitored items went with the subscription
+                activeTags = {};
+                tagsIdMap = {};
+                failedTags = 0;
                 connected = false;
                 monitored = false;
                 _checkWorking(false);
@@ -294,7 +311,7 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
                     }
                     _checkWorking(false);
                 }).catch(function (err) {
-                    logger.error(`'${data.name}' polling error (_startMonitor): ${err}`);
+                    _logRateLimited('polling', `'${data.name}' polling error (_startMonitor): ${err && err.message || err}`);
                     _checkWorking(false);
                 });
             } else if (the_session && client) {
@@ -308,6 +325,15 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
                     }
                 } catch (err) {
                     logger.error(`'${data.name}' polling error: ${err}`);
+                }
+                // retry the tags that failed in the background, so the monitored ones keep publishing
+                if (failedTags && !retrying && Date.now() - lastMonitorAttempt >= MONITOR_RETRY_MS) {
+                    retrying = true;
+                    _startMonitor().catch(function (err) {
+                        _logRateLimited('polling', `'${data.name}' polling error (_startMonitor): ${err && err.message || err}`);
+                    }).then(function () {
+                        retrying = false;
+                    });
                 }
                 _checkWorking(false);
             } else {
@@ -510,35 +536,118 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
     }
 
     /**
-     * Start the monitor by subsribe the Tags to check if value change
-     * samplingInterval = 1000 msec.
-     * @param {*} callback
+     * Monitor the Tags that are not monitored yet on the current subscription.
+     * Resolves true when the attempt ran on a live session, also when some tags failed: the
+     * others publish, and polling retries only the failed ones. Resolves false when the
+     * session went away during the attempt. Rejects only without a session or subscription.
      */
-    var _startMonitor = function () {
-        return new Promise(async function (resolve, reject) {
-            if (the_session && the_subscription) {
-                tagsIdMap = {};
-                var count = 0;
-                for (var id in data.tags) {
-                    count++;
-                    try {
-                        var nodeId = data.tags[id].address;
-                        tagsIdMap[nodeId] = id;
-                        var monitoredItem = await the_subscription.monitor(
-                            { nodeId: nodeId, attributeId: opcua.AttributeIds.Value },
-                            { samplingInterval: data.polling || 1000, discardOldest: true, queueSize: 1 },
-                            opcua.TimestampsToReturn.Both
-                        );
-                        monitoredItem.on('changed', _monitorcallback(nodeId));
-                    } catch (err) {
-                        logger.error(`'${nodeId}' _startMonitor ${err}`);
-                    }
-                }
-                resolve(true);
-            } else {
-                reject();
+    var _startMonitor = async function () {
+        // disconnect() can clear the_session and the_subscription while monitor() is awaited
+        const session = the_session, subscription = the_subscription;
+        if (!session || !subscription) {
+            throw new Error('no session/subscription');
+        }
+        const live = () => session === the_session && subscription === the_subscription &&
+            !(session.hasBeenClosed && session.hasBeenClosed());
+        lastMonitorAttempt = Date.now();
+        const ids = Object.keys(data.tags).filter(id => !activeTags[id]);
+        var failed = 0, firstFailed, broken = false;
+        for (var i = 0; i < ids.length; i++) {
+            if (!live()) {
+                // a closed session fails every remaining tag the same way: stop instead of trying each one
+                failed += ids.length - i;
+                break;
             }
+            const id = ids[i], nodeId = data.tags[id].address;
+            let error;
+            try {
+                const monitoredItem = await _monitor(subscription, nodeId);
+                if (monitoredItem.statusCode && !monitoredItem.statusCode.isGood()) {
+                    // node-opcua resolves an unknown NodeId with a bad status instead of rejecting
+                    error = monitoredItem.statusCode.toString();
+                } else if (!live()) {
+                    _terminate(monitoredItem);
+                    error = 'session closed';
+                } else {
+                    tagsIdMap[nodeId] = id;
+                    monitoredItem.on('changed', _monitorcallback(nodeId));
+                    activeTags[id] = true;
+                }
+            } catch (err) {
+                error = (err && err.message) || err;
+            }
+            if (error) {
+                failed++;
+                firstFailed = firstFailed || `'${nodeId}': ${error}`;
+                if (SESSION_ERROR.test(error)) {
+                    broken = true;
+                }
+                if (broken || error === MONITOR_TIMEOUT) {
+                    // every remaining tag would fail (or wait) the same way: leave them to the next attempt
+                    failed += ids.length - i - 1;
+                    break;
+                }
+            }
+        }
+        if (live()) {
+            failedTags = failed;
+        }
+        if (failed) {
+            // one line per attempt (and at most one per minute while it keeps failing), not one per tag
+            _logRateLimited('startMonitor', `'${data.name}' _startMonitor: ${failed} of ${Object.keys(data.tags).length} tags not monitored, first failed ${firstFailed || '(session closed)'}`);
+        }
+        if (broken && live()) {
+            // drop the session, so the device reconnects instead of retrying on it forever
+            logger.warn(`'${data.name}' _startMonitor: the session is unusable, disconnecting`);
+            self.disconnect().catch(function () { });
+            return false;
+        }
+        return live();
+    }
+
+    /**
+     * subscription.monitor() for one node, rejected after MONITOR_TIMEOUT_MS: node-opcua can leave
+     * the call unsettled when the session closes under it, which would stall the attempt for good.
+     * An item that still arrives after the timeout is terminated, so a retry does not duplicate it.
+     */
+    const MONITOR_TIMEOUT = `no answer in ${MONITOR_TIMEOUT_MS} ms`;
+    var _monitor = function (subscription, nodeId) {
+        const request = subscription.monitor(
+            { nodeId: nodeId, attributeId: opcua.AttributeIds.Value },
+            { samplingInterval: data.polling || 1000, discardOldest: true, queueSize: 1 },
+            opcua.TimestampsToReturn.Both
+        );
+        var timer;
+        const timeout = new Promise(function (resolve, reject) {
+            timer = setTimeout(function () {
+                request.then(_terminate, function () { });
+                reject(new Error(MONITOR_TIMEOUT));
+            }, MONITOR_TIMEOUT_MS);
         });
+        return Promise.race([request, timeout]).finally(function () {
+            clearTimeout(timer);
+        });
+    }
+
+    var _terminate = function (monitoredItem) {
+        if (monitoredItem && monitoredItem.terminate) {
+            Promise.resolve().then(() => monitoredItem.terminate()).catch(function () { });
+        }
+    }
+
+    var _lastLogged = {};
+    /**
+     * logger.error at most once per minute per key, with the number of suppressed repeats
+     */
+    var _logRateLimited = function (key, msg) {
+        var now = Date.now(), last = _lastLogged[key] || { t: 0, n: 0 };
+        if (now - last.t < 60000) {
+            last.n++;
+            _lastLogged[key] = last;
+            return;
+        }
+        logger.error(last.n ? `${msg} (+${last.n} similar suppressed)` : msg);
+        _lastLogged[key] = { t: now, n: 0 };
     }
 
     /**
