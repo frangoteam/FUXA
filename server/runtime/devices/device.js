@@ -30,6 +30,15 @@ var DEVICE_CHECK_STATUS_INTERVAL = 5000;
 var SERVER_POLLING_INTERVAL = 1000;             // with DAQ enabled, will be saved only changed values in this interval
 var DEVICE_POLLING_INTERVAL = 3000;             // with DAQ enabled, will be saved only changed values in this interval
 var DISABLE_POLLING_INTERVAL = -1;              // disable polling
+var RECONNECT_BACKOFF_BASE = 5000;              // 5s - first reconnect delay after a failure
+var RECONNECT_BACKOFF_MAX = 30000;              // 30s - upper bound of the exponential backoff
+var STUCK_READ_CONSECUTIVE_LIMIT = 3;           // consecutive OFF checks before forcing a reconnect
+var CIRCUIT_FAILURE_THRESHOLD = 3;              // failure episodes before the circuit opens (quarantine)
+var CIRCUIT_QUARANTINE_BASE = 60000;            // 60s - first quarantine of the circuit breaker
+var CIRCUIT_QUARANTINE_MAX = 300000;            // 5min - upper bound of the quarantine
+// Drivers that already manage their own reconnection: the stale-read guard must not
+// fight them with an extra disconnect/reconnect cycle.
+var STALE_READ_SELF_MANAGED = ['OPCUA', 'MQTTclient'];
 
 var fncGetDeviceProperty;
 
@@ -44,10 +53,20 @@ function Device(data, runtime) {
     var devicePolling = null;                               // TimerInterval to polling read device value
     var deviceConnecting = false;                           // Prevent overlapping connection attempts
     var connectGeneration = 0;                               // Invalidate in-flight connect after stop
+    var connectInFlight = false;                             // A comm.connect() promise is still pending
+    var inFlightGeneration = 0;                              // Generation that owns connectInFlight
+    var lastGoodRead = 0;                                    // Timestamp of the last read that advanced
     var connectionStatus = ConnectionStatusEnum.OFF;        // Connection status depending of read tag value response
     var pollingInterval = DEVICE_POLLING_INTERVAL;
     var sharedDevices = data.sharedDevices;
     var tryToConnect = 0;
+    var reconnectBackoff = 0;                               // Current backoff (ms) after a connection failure
+    var nextReconnectTime = 0;                              // Earliest time the next connection attempt is allowed
+    var consecutiveOffChecks = 0;                           // Consecutive checks with stale reads
+    var failureEpisodes = 0;                                // Circuit breaker: failure episodes
+    var quarantineUntil = 0;                                // Circuit breaker: no connection attempts until
+    var quarantineBackoff = 0;                              // Circuit breaker: current quarantine (ms)
+    var staleReadWatchdog = !!(runtime.settings && runtime.settings.deviceStaleReadWatchdog); // Opt-in stale-read guard
     var comm;                                               // Interface to OPCUA/S7/.. Device
                                                             // required: connect, disconnect, isConnected, polling, init, load, getValue,
                                                             // getValues, getStatus, setValue, bindAddDaq, getTagProperty,
@@ -181,6 +200,14 @@ function Device(data, runtime) {
                 deviceCheckStatus = null;
             }
             connectionStatus = ConnectionStatusEnum.OFF;
+            deviceConnecting = false;
+            lastGoodRead = 0;
+            reconnectBackoff = 0;
+            nextReconnectTime = 0;
+            consecutiveOffChecks = 0;
+            failureEpisodes = 0;
+            quarantineUntil = 0;
+            quarantineBackoff = 0;
             comm.disconnect().then(function () {
                 status = DeviceStatusEnum.INIT;
                 resolve();
@@ -191,31 +218,78 @@ function Device(data, runtime) {
     }
 
     /**
+     * Circuit breaker: after N failure episodes the device is "opened" (quarantine,
+     * growing from 60s up to 5min) and no connection attempt is made while it lasts.
+     * This isolates an unstable PLC without hammering the driver on every check.
+     */
+    var circuitRecordFailure = function () {
+        failureEpisodes++;
+        if (failureEpisodes >= CIRCUIT_FAILURE_THRESHOLD) {
+            quarantineBackoff = quarantineBackoff === 0 ? CIRCUIT_QUARANTINE_BASE : Math.min(quarantineBackoff * 2, CIRCUIT_QUARANTINE_MAX);
+            quarantineUntil = Date.now() + quarantineBackoff;
+            logger.warn(`'${property.name}' circuit open (quarantine ${Math.round(quarantineBackoff / 1000)}s) after ${failureEpisodes} failures.`);
+        }
+    };
+    var circuitRecordSuccess = function () {
+        failureEpisodes = 0;
+        quarantineBackoff = 0;
+        quarantineUntil = 0;
+    };
+
+    /**
      * Check the Device connection, Reconnect
      */
     this.checkStatus = function () {
-        if (status === DeviceStatusEnum.INIT && currentCmd === DeviceCmdEnum.START && !deviceConnecting) {
-            const self = this;
-            deviceConnecting = true;
-            this.connect().then(() => {
-                if (currentCmd !== DeviceCmdEnum.START) {
-                    return;
-                }
-                tryToConnect = 0;
-                status = DeviceStatusEnum.IDLE;
-                self.restoreValues();
-            }).catch(function (err) {
-                if (currentCmd !== DeviceCmdEnum.START) {
-                    return;
-                }
-                logger.error(`'${property.name}' connect error! ${err} (${tryToConnect})`);
-                if (tryToConnect++ > 3) {
+        const self = this;
+        if (status === DeviceStatusEnum.INIT && currentCmd === DeviceCmdEnum.START) {
+            const nowMs = Date.now();
+            // Exponential backoff + circuit breaker: only attempt a connection after the
+            // scheduled delay, never overlapping a connection in progress, and never
+            // while the circuit is open (quarantine).
+            if (!connectInFlight && !deviceConnecting && nowMs >= nextReconnectTime && nowMs >= quarantineUntil) {
+                deviceConnecting = true;
+                connectInFlight = true;
+                // connect() bumps connectGeneration synchronously, so after the call the
+                // generation identifies this attempt; stop() invalidates it.
+                const connecting = this.connect();
+                const attempt = connectGeneration;
+                inFlightGeneration = attempt;
+                connecting.then(function () {
+                    if (attempt !== connectGeneration || currentCmd !== DeviceCmdEnum.START) {
+                        return;
+                    }
                     tryToConnect = 0;
-                    self.disconnect().then(() => {});
-                }
-            }).finally(() => {
-                deviceConnecting = false;
-            });
+                    // The backoff and the circuit breaker are NOT reset here: a PLC that
+                    // accepts the connection but never answers a read would reconnect
+                    // forever. They are reset below, only when a read actually advances.
+                    status = DeviceStatusEnum.IDLE;
+                    self.restoreValues();
+                }).catch(function (err) {
+                    if (attempt !== connectGeneration || currentCmd !== DeviceCmdEnum.START) {
+                        return;
+                    }
+                    logger.error(`'${property.name}' connect error! ${err} (${tryToConnect})`);
+                    if (tryToConnect++ > 3) {
+                        tryToConnect = 0;
+                        self.disconnect().catch(function (e) {
+                            logger.warn(`'${property.name}' disconnect after repeated connect errors failed: ${e}`);
+                        });
+                    }
+                    // Exponential backoff: 5s -> 10s -> 20s -> 30s (cap), measured from the start
+                    // of the attempt (counting from the failure would add one 5s check each time)
+                    reconnectBackoff = reconnectBackoff === 0 ? RECONNECT_BACKOFF_BASE : Math.min(reconnectBackoff * 2, RECONNECT_BACKOFF_MAX);
+                    nextReconnectTime = nowMs + reconnectBackoff;
+                }).finally(() => {
+                    // Only the attempt that still owns the slot may release it: stop() keeps
+                    // connectInFlight set so a late settle cannot hide a new attempt, and a
+                    // stale attempt cannot clear the flags of the one that replaced it.
+                    if (inFlightGeneration === attempt) {
+                        connectInFlight = false;
+                        inFlightGeneration = 0;
+                        deviceConnecting = false;
+                    }
+                });
+            }
         } else if (status === DeviceStatusEnum.IDLE && !comm.isConnected()) {
             status = DeviceStatusEnum.INIT;
             if (devicePolling) {
@@ -226,6 +300,15 @@ function Device(data, runtime) {
         // check connection status
         const now = Date.now();
         var lastRead = comm.lastReadTimestamp() || 0;
+        // Only a read that advanced proves the link is healthy: reset the reconnect
+        // backoff and close the circuit here, never after a bare successful connect().
+        if (lastRead > 0 && lastRead > lastGoodRead) {
+            lastGoodRead = lastRead;
+            reconnectBackoff = 0;
+            nextReconnectTime = 0;
+            consecutiveOffChecks = 0;
+            circuitRecordSuccess();
+        }
         if (lastRead < now - pollingInterval * 5) {
             connectionStatus = ConnectionStatusEnum.OFF;
         } else if (lastRead < now - pollingInterval * 2) {
@@ -233,6 +316,38 @@ function Device(data, runtime) {
         } else {
             connectionStatus = ConnectionStatusEnum.ON;
         }
+        // Stale read guard: a device reported as connected that stops answering
+        // (continuous read timeouts) is forced to reconnect with backoff instead of
+        // keeping a timeout loop that stresses native drivers (e.g. node-snap7).
+        // Only with polling active (a device polled on demand, e.g. WebCam, rewrites
+        // lastRead itself and would be disconnected forever) and never for the
+        // internal server or for drivers that manage their own reconnection.
+        if (staleReadWatchdog && data.type !== DeviceEnum.FuxaServer && devicePolling && lastRead > 0
+            && STALE_READ_SELF_MANAGED.indexOf(data.type) < 0) {
+            if (connectionStatus === ConnectionStatusEnum.OFF) {
+                consecutiveOffChecks++;
+                if (status === DeviceStatusEnum.IDLE && consecutiveOffChecks >= STUCK_READ_CONSECUTIVE_LIMIT) {
+                    consecutiveOffChecks = 0;
+                    logger.warn(`'${property.name}' reads are stale; forcing a reconnect with backoff.`);
+                    circuitRecordFailure();
+                    if (devicePolling) {
+                        clearInterval(devicePolling);
+                        devicePolling = null;
+                    }
+                    status = DeviceStatusEnum.INIT;
+                    self.disconnect().catch(function (e) {
+                        logger.warn(`'${property.name}' disconnect after stale reads failed: ${e}`);
+                    });
+                    reconnectBackoff = reconnectBackoff === 0 ? RECONNECT_BACKOFF_BASE : Math.min(reconnectBackoff * 2, RECONNECT_BACKOFF_MAX);
+                    nextReconnectTime = Date.now() + reconnectBackoff;
+                }
+            } else {
+                consecutiveOffChecks = 0;
+            }
+        } else {
+            consecutiveOffChecks = 0;
+        }
+
         if (this.updateConnectionStatus) {
             this.updateConnectionStatus(property.id, connectionStatus);
         }
