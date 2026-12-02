@@ -9,6 +9,7 @@ var events = Events.create();
 var devices = require('./devices');
 var project = require('./project');
 var users = require('./users');
+var auth = require('./auth');
 var apiKeys = require('./apikeys');
 var alarms = require('./alarms');
 var notificator = require('./notificator');
@@ -105,6 +106,12 @@ function init(_io, _api, _settings, _log, eventsMain) {
         logger.error('runtime.failed-to-init apiKeys: ' + err);
     });
 
+    auth.init(runtime, settings, logger).then(() => {
+        logger.info('runtime init auth successful!', true);
+    }).catch(err => {
+        logger.error('runtime.failed-to-init auth: ' + err);
+    });
+
     users.init(settings, logger).then(result => {
         logger.info('runtime init users successful!', true);
         events.emit('init-users-ok');
@@ -142,12 +149,15 @@ function init(_io, _api, _settings, _log, eventsMain) {
         }
         socket.userId = null;
         socket.userGroups = null;
+        socket.userRoles = null;
         socket.isAuthenticated = !settings.secureEnabled;
         if (settings.secureEnabled) {
             try {
                 const decoded = jwt.verify(token, api.authJwt.secretCode);
                 socket.userId = decoded.id;
                 socket.userGroups = decoded.groups;
+                socket.userRoles = decoded.roles;
+                socket.userSource = decoded.src;
                 socket.isAuthenticated = decoded.id && decoded.id !== 'guest';
                 if (!settings.secureOnlyEditor) {
                     logger.info(`Client connected with ${socket.isAuthenticated ? 'authenticated token' : 'guest access'}`);
@@ -710,7 +720,12 @@ function getSocketPermission(socket) {
         return -1;
     }
     if (settings.userRole && socket?.userId !== 'admin') {
-        return users.getUserCache(socket?.userId);
+        const userInfo = users.getUserCache(socket?.userId);
+        if (!userInfo && socket?.userSource) {
+            // External identities (ex. AD) are not in the local users: use the signed token claims
+            return { groups: socket.userGroups, info: { roles: Array.isArray(socket.userRoles) ? socket.userRoles : [] } };
+        }
+        return userInfo;
     }
     return socket?.userGroups;
 }
@@ -850,6 +865,7 @@ var runtime = module.exports = {
     init: init,
     project: project,
     users: users,
+    auth: auth,
     plugins: plugins,
     start: start,
     stop: stop,

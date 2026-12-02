@@ -3,9 +3,9 @@
  */
 
 var express = require('express');
-const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const authJwt = require('../jwt-helper');
+const localProvider = require('../../runtime/auth/providers/local.provider');
 
 // In order to work under a reverse proxy, I import the BASE PATH
 const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/+$/, '');
@@ -52,11 +52,53 @@ function getCookieValue(req, name) {
 }
 
 function buildAccessToken(user) {
-    return jwt.sign({ id: user.username, groups: user.groups }, secretCode, { expiresIn: tokenExpiresIn });
+    const payload = { id: user.username, groups: user.groups, roles: extractRoles(user.info) };
+    const source = getIdentitySource(user.info);
+    if (source) {
+        payload.src = source;
+    }
+    return jwt.sign(payload, secretCode, { expiresIn: tokenExpiresIn });
 }
 
 function buildRefreshToken(user) {
-    return jwt.sign({ id: user.username, type: 'refresh' }, secretCode, { expiresIn: refreshTokenExpiresIn });
+    // Local users: the refresh token carries only the identity, groups/roles are re-read from storage.
+    // External users (ex. AD) are not in the local storage: keep the claims resolved at sign-in,
+    // re-resolved from the provider only if enabled (auth.ad.refreshIdentity).
+    const payload = { id: user.username, type: 'refresh' };
+    const source = getIdentitySource(user.info);
+    if (source) {
+        payload.src = source;
+        payload.groups = user.groups;
+        payload.roles = extractRoles(user.info);
+    }
+    return jwt.sign(payload, secretCode, { expiresIn: refreshTokenExpiresIn });
+}
+
+function parseInfo(info) {
+    if (!info) {
+        return null;
+    }
+    if (typeof info === 'string') {
+        try {
+            return JSON.parse(info);
+        } catch (err) {
+            return null;
+        }
+    }
+    return typeof info === 'object' ? info : null;
+}
+
+function extractRoles(info) {
+    const parsed = parseInfo(info);
+    return parsed && Array.isArray(parsed.roles) ? parsed.roles : [];
+}
+
+/**
+ * Return the external identity source (ex. 'ad'), null for local users
+ */
+function getIdentitySource(info) {
+    const parsed = parseInfo(info);
+    return parsed && typeof parsed.source === 'string' && parsed.source !== 'local' ? parsed.source : null;
 }
 
 function setRefreshCookie(res, token) {
@@ -122,6 +164,41 @@ function getLogoutUser(req) {
     return {};
 }
 
+/**
+ * Authenticate with the configured provider (runtime.auth), local users if not available
+ */
+function authenticateUser(credentials) {
+    if (runtime.auth && typeof runtime.auth.authenticate === 'function') {
+        return runtime.auth.authenticate(credentials);
+    }
+    return localProvider.create({ runtime }).authenticate(credentials);
+}
+
+/**
+ * Resolve the identity for the refresh token, null if not valid anymore (ex. user removed)
+ */
+async function getRefreshIdentity(decoded) {
+    let identity = null;
+    try {
+        if (runtime.auth && typeof runtime.auth.refreshIdentity === 'function') {
+            identity = await runtime.auth.refreshIdentity({ username: decoded.id, groups: decoded.groups, roles: decoded.roles });
+        } else {
+            identity = await localProvider.create({ runtime }).refreshIdentity({ username: decoded.id });
+        }
+    } catch (err) {
+        runtime.logger.error(`api refresh: user lookup failed ${err}`);
+    }
+    if (!identity && decoded.src && runtime.settings?.auth?.ad?.refreshIdentity !== true) {
+        // external identity not re-resolved from the provider: keep the claims signed at sign-in
+        identity = {
+            fullname: decoded.id,
+            groups: decoded.groups,
+            info: JSON.stringify({ roles: Array.isArray(decoded.roles) ? decoded.roles : [], source: decoded.src })
+        };
+    }
+    return identity;
+}
+
 module.exports = {
     init: function (_runtime, _secretCode, _tokenExpires, _enableRefreshCookieAuth, _refreshTokenExpires) {
         runtime = _runtime;
@@ -146,7 +223,7 @@ module.exports = {
          * POST SignIn
          * Sign In with User credentials
          */
-        authApp.post('/api/signin', function (req, res, next) {
+        authApp.post('/api/signin', async function (req, res, next) {
             // Bind the attempt to a username: without it the storage lookup would
             // fall back to every user and authenticate against the first row.
             if (!req.body || typeof req.body.username !== 'string' || !req.body.username.trim()) {
@@ -154,43 +231,40 @@ module.exports = {
                 runtime.logger.error('api post signin: missing username');
                 return;
             }
-            runtime.users.findOne(req.body).then(function (userInfo) {
-                if (userInfo && userInfo.length && userInfo[0].password) {
-                    if (bcrypt.compareSync(req.body.password, userInfo[0].password)) {
-                        const token = buildAccessToken(userInfo[0]);
-                        if (enableRefreshCookieAuth) {
-                            const refreshToken = buildRefreshToken(userInfo[0]);
-                            setRefreshCookie(res, refreshToken);
-                        }
-                        res.json({
-                            status: 'success',
-                            message: 'user found!!!',
-                            data: {
-                                username: userInfo[0].username,
-                                fullname: userInfo[0].fullname,
-                                groups: userInfo[0].groups,
-                                info: userInfo[0].info,
-                                token: token
-                            }
-                        });
-                        runtime.logger.info('api-signin: ' + userInfo[0].username + ' ' + userInfo[0].fullname + ' ' + userInfo[0].groups);
-                        runtime.events.emit('access:login', { username: userInfo[0].username, fullname: userInfo[0].fullname });
-                    } else {
-                        sendInvalidSignInResponse(res);
-                        runtime.logger.error('api post signin: Invalid email/password!!!');
+            try {
+                const userInfo = await authenticateUser(req.body);
+                const token = buildAccessToken(userInfo);
+                if (enableRefreshCookieAuth) {
+                    const refreshToken = buildRefreshToken(userInfo);
+                    setRefreshCookie(res, refreshToken);
+                }
+                res.json({
+                    status: 'success',
+                    message: 'user found!!!',
+                    data: {
+                        username: userInfo.username,
+                        fullname: userInfo.fullname,
+                        groups: userInfo.groups,
+                        info: userInfo.info,
+                        token: token
                     }
-                } else {
+                });
+                runtime.logger.info('api-signin: ' + userInfo.username + ' ' + userInfo.fullname + ' ' + userInfo.groups);
+                runtime.events?.emit('access:login', { username: userInfo.username, fullname: userInfo.fullname });
+            } catch (err) {
+                // Same response for unknown users and bad passwords (no user enumeration)
+                if (err.status === 401 || err.status === 404) {
                     sendInvalidSignInResponse(res);
                     runtime.logger.error('api post signin: Invalid email/password!!!');
+                    return;
                 }
-            }).catch(function (err) {
                 if (err.code) {
-                    res.status(400).json({error:err.code, message: err.message});
+                    res.status(400).json({ error: err.code, message: err.message });
                 } else {
-                    res.status(400).json({error:'unexpected_error', message:err.toString()});
+                    res.status(400).json({ error: 'unexpected_error', message: err.toString() });
                 }
                 runtime.logger.error('api post signin: ' + err.message);
-            });
+            }
         });
 
         /**
@@ -212,19 +286,17 @@ module.exports = {
                     return res.status(401).json({ status: 'error', message: 'Invalid refresh token' });
                 }
 
-                const users = await runtime.users.getUsers({ username: decoded.id });
-                if (!users || !users.length) {
+                const userData = await getRefreshIdentity(decoded);
+                if (!userData) {
                     clearRefreshCookie(res);
                     return res.status(401).json({ status: 'error', message: 'Invalid refresh token' });
                 }
 
-                const userData = users[0];
-
                 const user = {
                     username: decoded.id,
-                    fullname: userData?.fullname,
-                    groups: userData?.groups,
-                    info: userData?.info
+                    fullname: userData.fullname,
+                    groups: userData.groups,
+                    info: userData.info
                 };
 
                 const newAccessToken = buildAccessToken(user);

@@ -50,7 +50,7 @@ function registerRuntime(io, log) {
         './storage/daqstorage': { init, getNodeValues: () => Promise.resolve([]) }
     };
     dependencies['./devices'] = { init, getDevicesValues: () => ({}) };
-    for (const name of ['project', 'users', 'apikeys', 'plugins',
+    for (const name of ['project', 'users', 'auth', 'apikeys', 'plugins',
         'scheduler/scheduler-storage', 'scheduler/scheduler-service',
         'recipes/recipe-storage', 'recipes/recipe-service']) {
         dependencies[`./${name}`] = { init };

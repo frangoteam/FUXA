@@ -138,53 +138,106 @@ function init(_server, _runtime) {
                 const permission = verifyGroups(req);
                 if (res.statusCode === 403) {
                     runtime.logger.error("api post settings: Tocken Expired");
-                } else if (!authJwt.haveAdminPermission(permission)) {
+                    return;
+                }
+                if (!authJwt.haveAdminPermission(permission)) {
                     res.status(401).json({error:"unauthorized_error", message: "Unauthorized!"});
                     runtime.logger.error("api post settings: Unauthorized");
-                } else {
-                    try {
-                        if (req.body.smtp && !req.body.smtp.password && runtime.settings.smtp && runtime.settings.smtp.password) {
-                            req.body.smtp.password = runtime.settings.smtp.password;
-                        }
-                        if (utils.isEmptyObject(req.body.daqstore?.credentials) && runtime.settings.daqstore?.credentials) {
-                            req.body.daqstore.credentials = runtime.settings.daqstore?.credentials;
-                        }
-                        if (!req.body.secretCode && runtime.settings.secretCode) {
-                            req.body.secretCode = runtime.settings.secretCode;
-                        }
-                        if (req.body.secureEnabled && !req.body.secretCode) {
-                            req.body.secretCode = utils.generateSecretCode();
-                            runtime.logger.warn('Generated random JWT secret because secureEnabled=true and no secretCode was provided.');
-                        }
-                        const prevAuth = {
-                            secureEnabled: runtime.settings.secureEnabled,
-                            tokenExpiresIn: runtime.settings.tokenExpiresIn,
-                            enableRefreshCookieAuth: runtime.settings.enableRefreshCookieAuth,
-                            refreshTokenExpiresIn: runtime.settings.refreshTokenExpiresIn,
-                            secretCode: runtime.settings.secretCode
-                        };
-                        if (req.body.nodeRedEnabled === true &&
-                            utils.isNullOrUndefined(req.body.nodeRedAuthMode) &&
-                            runtime.settings.nodeRedEnabled === false) {
-                            req.body.nodeRedAuthMode = 'secure';
-                        }
-                        fs.writeFileSync(runtime.settings.userSettingsFile, JSON.stringify(req.body, null, 4));
-                        mergeUserSettings(req.body);
-                        if (prevAuth.secureEnabled !== runtime.settings.secureEnabled ||
-                            prevAuth.tokenExpiresIn !== runtime.settings.tokenExpiresIn ||
-                            prevAuth.enableRefreshCookieAuth !== runtime.settings.enableRefreshCookieAuth ||
-                            prevAuth.refreshTokenExpiresIn !== runtime.settings.refreshTokenExpiresIn ||
-                            prevAuth.secretCode !== runtime.settings.secretCode) {
-                            authJwt.init(runtime.settings.secureEnabled, runtime.settings.secretCode, runtime.settings.tokenExpiresIn);
-                            authApi.init(runtime, authJwt.secretCode, authJwt.tokenExpiresIn, runtime.settings.enableRefreshCookieAuth, runtime.settings.refreshTokenExpiresIn);
-                        }
-                        runtime.restart(true).then(function(result) {
-                            res.end();
-                        });
-                    } catch (err) {
-                        res.status(400).json({ error: "unexpected_error", message: err });
-                        runtime.logger.error("api post settings: " + err);
+                    return;
+                }
+                try {
+                    if (req.body.smtp && !req.body.smtp.password && runtime.settings.smtp && runtime.settings.smtp.password) {
+                        req.body.smtp.password = runtime.settings.smtp.password;
                     }
+                    if (utils.isEmptyObject(req.body.daqstore?.credentials) && runtime.settings.daqstore?.credentials) {
+                        req.body.daqstore.credentials = runtime.settings.daqstore?.credentials;
+                    }
+                    if (!req.body.secretCode && runtime.settings.secretCode) {
+                        req.body.secretCode = runtime.settings.secretCode;
+                    }
+                    if (req.body.secureEnabled && !req.body.secretCode) {
+                        req.body.secretCode = utils.generateSecretCode();
+                        runtime.logger.warn('Generated random JWT secret because secureEnabled=true and no secretCode was provided.');
+                    }
+                    preserveAuthSettings(req.body, runtime.settings);
+                    const prevAuth = {
+                        secureEnabled: runtime.settings.secureEnabled,
+                        tokenExpiresIn: runtime.settings.tokenExpiresIn,
+                        enableRefreshCookieAuth: runtime.settings.enableRefreshCookieAuth,
+                        refreshTokenExpiresIn: runtime.settings.refreshTokenExpiresIn,
+                        secretCode: runtime.settings.secretCode
+                    };
+                    if (req.body.nodeRedEnabled === true &&
+                        utils.isNullOrUndefined(req.body.nodeRedAuthMode) &&
+                        runtime.settings.nodeRedEnabled === false) {
+                        req.body.nodeRedAuthMode = 'secure';
+                    }
+                    fs.writeFileSync(runtime.settings.userSettingsFile, JSON.stringify(req.body, null, 4));
+                    mergeUserSettings(req.body);
+                    if (prevAuth.secureEnabled !== runtime.settings.secureEnabled ||
+                        prevAuth.tokenExpiresIn !== runtime.settings.tokenExpiresIn ||
+                        prevAuth.enableRefreshCookieAuth !== runtime.settings.enableRefreshCookieAuth ||
+                        prevAuth.refreshTokenExpiresIn !== runtime.settings.refreshTokenExpiresIn ||
+                        prevAuth.secretCode !== runtime.settings.secretCode) {
+                        authJwt.init(runtime.settings.secureEnabled, runtime.settings.secretCode, runtime.settings.tokenExpiresIn);
+                        authApi.init(runtime, authJwt.secretCode, authJwt.tokenExpiresIn, runtime.settings.enableRefreshCookieAuth, runtime.settings.refreshTokenExpiresIn);
+                    }
+                    runtime.restart(true).then(function(result) {
+                        res.end();
+                    });
+                } catch (err) {
+                    res.status(400).json({ error: "unexpected_error", message: err });
+                    runtime.logger.error("api post settings: " + err);
+                }
+            });
+
+            /**
+             * POST Test AD authentication with current settings.auth.ad
+             * Body: { username: string, password: string }
+             */
+            apiApp.post("/api/settings/auth/test-ad", authMiddleware, async function (req, res) {
+                const permission = verifyGroups(req);
+                if (res.statusCode === 403) {
+                    runtime.logger.error("api post settings/auth/test-ad: Tocken Expired");
+                    return;
+                }
+                if (!authJwt.haveAdminPermission(permission)) {
+                    res.status(401).json({ error: "unauthorized_error", message: "Unauthorized!" });
+                    runtime.logger.error("api post settings/auth/test-ad: Unauthorized");
+                    return;
+                }
+                try {
+                    const username = req.body && req.body.username ? String(req.body.username).trim() : '';
+                    const password = req.body && req.body.password ? String(req.body.password) : '';
+                    if (!username || !password) {
+                        return res.status(400).json({ error: "validation_error", message: "username and password are required" });
+                    }
+                    const user = await runtime.auth.authenticateByProvider('ad', { username, password }, { allowFallback: false });
+                    let adGroups = [];
+                    try {
+                        const info = typeof user.info === 'string' ? JSON.parse(user.info) : (user.info || {});
+                        adGroups = Array.isArray(info?.ad?.groups) ? info.ad.groups : [];
+                    } catch (e) {
+                    }
+                    return res.json({
+                        status: 'success',
+                        message: 'ad authentication successful',
+                        data: {
+                            username: user.username,
+                            fullname: user.fullname,
+                            groups: user.groups,
+                            roles: user.roles,
+                            adGroups: adGroups
+                        }
+                    });
+                } catch (err) {
+                    if (err.status === 401) {
+                        return res.status(401).json({ error: "unauthorized_error", message: "Invalid email/password!!!" });
+                    }
+                    if (err.status === 404) {
+                        return res.status(404).json({ error: "not_found", message: "Not Found!" });
+                    }
+                    return res.status(400).json({ error: err.code || "unexpected_error", message: err.message || String(err) });
                 }
             });
 
@@ -238,6 +291,16 @@ function init(_server, _runtime) {
     });
 }
 
+function preserveAuthSettings(incomingSettings, currentSettings) {
+    if (!incomingSettings || !currentSettings) {
+        return incomingSettings;
+    }
+    if (utils.isNullOrUndefined(incomingSettings.auth) && currentSettings.auth) {
+        incomingSettings.auth = currentSettings.auth;
+    }
+    return incomingSettings;
+}
+
 function getPublicSettings(settings) {
     const tosend = getSanitizedSettings(settings);
     if (tosend.smtp) {
@@ -258,6 +321,8 @@ function getSanitizedSettings(settings) {
     delete tosend.secretCode;
     // TLS options may contain private key and certificate material.
     delete tosend.https;
+    // Authentication provider settings may contain the AD service account password.
+    delete tosend.auth;
     if (tosend.smtp) {
         delete tosend.smtp.password;
     }
@@ -317,6 +382,9 @@ function mergeUserSettings(settings) {
         runtime.settings.nodeRedUnsafeModules = settings.nodeRedUnsafeModules;
     }
     runtime.settings.swaggerEnabled = settings.swaggerEnabled;
+    if (!utils.isNullOrUndefined(settings.auth)) {
+        runtime.settings.auth = settings.auth;
+    }
     if (settings.secretCode) {
         runtime.settings.secretCode = settings.secretCode;
     }
@@ -370,7 +438,20 @@ function verifyGroups(req) {
             return (runtime.settings.userRole) ? null : 0;
         }
         const userInfo = runtime.users.getUserCache(req.userId);
-        if (req.isAuthenticated && !authJwt.isGuestUser(req.userId, req.userGroups) && !userInfo) {
+        if (!userInfo && req.isAuthenticated && !authJwt.isGuestUser(req.userId, req.userGroups)) {
+            if (req.userSource) {
+                // External identities (ex. AD) are not in the local users: authorize with the signed token claims
+                if (runtime.settings.userRole && req.userId !== 'admin') {
+                    return {
+                        groups: req.userGroups,
+                        info: {
+                            roles: Array.isArray(req.userRoles) ? req.userRoles : []
+                        }
+                    };
+                }
+                return req.userGroups;
+            }
+            // Local user removed after the token was issued
             return null;
         }
         return (runtime.settings.userRole && req.userId !== 'admin') ? userInfo : userInfo ? userInfo.groups : req.userGroups;

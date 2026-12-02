@@ -42,7 +42,7 @@ function createRuntime(getNodeValues) {
             }
         }
     };
-    for (const name of ['devices', 'project', 'users', 'apikeys', 'plugins',
+    for (const name of ['devices', 'project', 'users', 'auth', 'apikeys', 'plugins',
         'scheduler/scheduler-storage', 'scheduler/scheduler-service',
         'recipes/recipe-storage', 'recipes/recipe-service']) {
         dependencies[`./${name}`] = { init: () => Promise.resolve() };
