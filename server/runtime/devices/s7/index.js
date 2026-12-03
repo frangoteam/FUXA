@@ -35,6 +35,7 @@ function S7client(_data, _logger, _events, _runtime) {
     var mixItemsMap = {};               // E/I/A/Q/M Mapped Signale name to find for read in polling and set value
     var overloading = 0;                // Overloading counter to mange the break connection
     var lastTimestampValue;             // Last Timestamp of asked values
+    var oversizedItems = new Set();     // Items skipped because they exceed the negotiated PDU (logged once)
 
     /**
      * Connect to PLC
@@ -130,11 +131,23 @@ function S7client(_data, _logger, _events, _runtime) {
                 // Keep polling locked until every queued read has settled.
                 const settled = await Promise.allSettled(readVarsfnc);
                 const failures = settled.filter(read => read.status === 'rejected');
-                if (failures.length) {
-                    const transportFailure = failures.find(read => read.reason && read.reason.connectionLost);
-                    throw (transportFailure || failures[0]).reason;
+                // A lost connection invalidates the whole poll and triggers reconnection.
+                const transportFailure = failures.find(read => read.reason && read.reason.connectionLost);
+                if (transportFailure) {
+                    throw transportFailure.reason;
                 }
-                const result = settled.map(read => read.value);
+                // Nothing could be read at all: report the device as failed.
+                if (failures.length && failures.length === settled.length) {
+                    throw failures[0].reason;
+                }
+                // Partial failure (e.g. a missing DB or a wrong offset): log it and
+                // keep applying the reads that succeeded.
+                failures.forEach(read => {
+                    if (!read.reason || !read.reason.logged) {
+                        logger.error(`'${data.name}' read error: ${read.reason}`);
+                    }
+                });
+                const result = settled.filter(read => read.status === 'fulfilled').map(read => read.value);
                 _checkWorking(false);
                 if (result.length) {
                     let varsValueChanged = await _updateVarsValue(result);
@@ -179,6 +192,7 @@ function S7client(_data, _logger, _events, _runtime) {
         db = {};
         varsValue = [];
         dbItemsMap = {};
+        oversizedItems.clear();
         mixItemsMap = {};
         var count = 0;
         for (var id in data.tags) {
@@ -482,7 +496,8 @@ function S7client(_data, _logger, _events, _runtime) {
             s7client.DBRead(DBNr, offset, end - offset, (err, res) => {
                 if (err) {
                     const reason = _getReadErr(err);
-                    logger.error(`'${data.name}' ${err}: ${reason}`, false);
+                    logger.error(`'${data.name}' DB${DBNr} read error ${err}: ${reason}`, false);
+                    reason.logged = true;
                     return reject(reason);
                 } else {
                     vars.map(v => {
@@ -524,7 +539,13 @@ function S7client(_data, _logger, _events, _runtime) {
                 responseBytes = 14;
             }
             if (requestBytes + 12 > pdu || responseBytes + responseItemBytes > pdu) {
-                throw new Error('S7 item exceeds negotiated PDU: ' + (item.name || item.id));
+                // Skip the item instead of failing the whole poll; log it only once.
+                const key = item.id || item.name;
+                if (!oversizedItems.has(key)) {
+                    oversizedItems.add(key);
+                    logger.error(`'${data.name}' S7 item exceeds negotiated PDU (${pdu}), skipped: ${item.name || item.id}`);
+                }
+                continue;
             }
             batch.push(item);
             requestBytes += 12;
@@ -543,25 +564,35 @@ function S7client(_data, _logger, _events, _runtime) {
             s7client.ReadMultiVars(vars, (err, res) => {
                 if (err) return reject(_getReadErr(err));
                 let errs = [];
-                res = vars.map((v, i) => {
-                    let value = null;
-                    if (res[i].Result !== 0) {
-                        errs.push(`${v.name} - ${s7client.ErrorText(res[i].Result)}`);
-                    } else {
-                        try {
-                            if (v.type === 'BOOL') {
-                                value = datatypes['BYTE'].parser(res[i].Data);
-                            } else {
-                                value = datatypes[v.type].parser(res[i].Data);
-                            }
-                            v.changed = value !== v.value;
-                            v.value = value;
-                            return v;
-                        } catch { }
+                const succeeded = [];
+                vars.forEach((v, i) => {
+                    const item = res && res[i];
+                    if (!item || item.Result !== 0) {
+                        errs.push(`${v.name} - ${item ? s7client.ErrorText(item.Result) : 'missing result'}`);
+                        return;
+                    }
+                    try {
+                        let value;
+                        if (v.type === 'BOOL') {
+                            value = datatypes['BYTE'].parser(item.Data);
+                        } else {
+                            value = datatypes[v.type].parser(item.Data);
+                        }
+                        v.changed = value !== v.value;
+                        v.value = value;
+                        succeeded.push(v);
+                    } catch (parseErr) {
+                        errs.push(`${v.name} - ${parseErr}`);
                     }
                 });
-                if (errs.length) return reject(_getErr(errs));
-                resolve(vars);
+                if (errs.length) {
+                    const reason = _getErr(errs);
+                    // Every item failed: let polling decide how to report it.
+                    if (!succeeded.length) return reject(reason);
+                    // Some items failed: keep the healthy ones of this chunk.
+                    logger.error(`'${data.name}' read error: ${reason}`);
+                }
+                resolve(succeeded);
             });
         });
     }

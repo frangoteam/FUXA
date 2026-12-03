@@ -29,9 +29,9 @@ describe('S7 read connection recovery', function () {
                     ConnectTo(_host, _rack, _slot, callback) { this.connects++; this.connected = true; callback(0); },
                     Disconnect() { this.disconnects++; this.connected = false; },
                     ErrorText(code) { return `controlled Snap7 error ${code}`; },
-                    DBRead(_db, _offset, length, callback) {
+                    DBRead(db, _offset, length, callback) {
                         this.reads++;
-                        if (this.dbRead) return this.dbRead(callback);
+                        if (this.dbRead) return this.dbRead(callback, db, length);
                         const buffer = Buffer.alloc(length); buffer.writeInt16BE(this.value); callback(0, buffer);
                     },
                     ReadMultiVars(items, callback) {
@@ -149,6 +149,53 @@ describe('S7 read connection recovery', function () {
         finish(ISO_SEND_ERROR); await pending;
         assert.equal(f.client.disconnects, 1);
         assert.ok(Object.values(f.device.getValues()).every(tag => tag.value === null));
+    });
+
+    it('keeps updating healthy DBs when another DB read fails with a non-transport error', async function () {
+        const f = fixture({ ok: { id: 'ok', name: 'Ok', type: 'Int', address: 'DB1.DBW0' },
+            missing: { id: 'missing', name: 'Missing', type: 'Int', address: 'DB99.DBW0' } });
+        await f.device.connect();
+        f.client.dbRead = (callback, db, length) => {
+            if (db === 99) return callback(CLIENT_ITEM_ERROR);
+            const buffer = Buffer.alloc(length); buffer.writeInt16BE(f.client.value); callback(0, buffer);
+        };
+        await f.device.polling();
+        assert.equal(f.device.getStatus(), 'connect-ok');
+        assert.equal(f.device.getValue('ok').value, 17);
+        assert.equal(f.device.getValue('missing')?.value ?? null, null);
+        assert.notEqual(f.device.lastReadTimestamp(), undefined);
+        f.client.value = 23; await f.device.polling();
+        assert.equal(f.device.getValue('ok').value, 23);
+        assert.equal(f.client.disconnects, 0);
+    });
+
+    it('reports connect-error without reconnecting when every read fails with a non-transport error', async function () {
+        const f = fixture({ a: { id: 'a', name: 'A', type: 'Int', address: 'DB98.DBW0' },
+            b: { id: 'b', name: 'B', type: 'Int', address: 'DB99.DBW0' } });
+        await f.device.connect();
+        f.client.dbRead = callback => callback(CLIENT_ITEM_ERROR);
+        await f.device.polling();
+        assert.equal(f.device.getStatus(), 'connect-error');
+        assert.equal(f.device.lastReadTimestamp(), undefined);
+        assert.equal(f.client.disconnects, 0);
+        assert.equal(f.device.isConnected(), true);
+    });
+
+    it('applies the healthy items of a multi-variable read when one item fails', async function () {
+        const f = fixture({ db: { id: 'db', name: 'DB', type: 'Int', address: 'DB1.DBW0' },
+            good: { id: 'good', name: 'Good', type: 'Int', address: 'MW0' },
+            bad: { id: 'bad', name: 'Bad', type: 'Int', address: 'MW9000' } });
+        await f.device.connect();
+        f.client.multiRead = (callback, items) => callback(0, items.map(item => {
+            if (item.Start === 9000) return { Result: CLIENT_ITEM_ERROR };
+            const buffer = Buffer.alloc(2); buffer.writeInt16BE(f.client.value); return { Result: 0, Data: buffer };
+        }));
+        await f.device.polling();
+        assert.equal(f.device.getStatus(), 'connect-ok');
+        assert.equal(f.device.getValue('db').value, 17);
+        assert.equal(f.device.getValue('good').value, 17);
+        assert.equal(f.device.getValue('bad')?.value ?? null, null);
+        assert.equal(f.client.disconnects, 0);
     });
 
     it('does not disconnect another S7 device sharing the same driver module', async function () {
