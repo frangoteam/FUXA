@@ -1470,6 +1470,7 @@
     "bag.property-color": "Color",
     "bag.property-fill": "Fill",
     "alarms.list-title": "Alarms settings",
+    "alarms.list-no-matches": "No matching alarms",
     "alarms.list-name": "Name",
     "alarms.list-device": "Device / Variable",
     "alarms.list-highhigh": "High High",
