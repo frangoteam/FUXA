@@ -2048,6 +2048,7 @@
   "device.iothttp-user": "Usuário",
   "device.iothttp-password": "Senha",
   "device.iothttp-optional": "(opcional)",
+  "device.iothttp-placeholders-info": "Não escreva credenciais em texto claro em headers, parâmetros de query ou bodies: use os placeholders {token}, {username} e {password}, substituídos pelas credenciais salvas para este dispositivo.",
     "ar.markers-notice-title": "Marcadores AR",
     "ar.markers-notice-message": "Os marcadores AR conectam um marcador QR impresso a uma visualização FUXA. Crie um marcador, atribua-o a uma visualização, baixe e imprima o código QR, depois abra o URL AR de um dispositivo móvel na mesma rede e aponte a câmera para o marcador.",
     "ar.markers-notice-hide": "Não mostrar esta mensagem novamente",

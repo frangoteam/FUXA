@@ -9,10 +9,12 @@
  * Config (device.property):
  *   address/baseUrl, timeout, verifyTls, method, headers, query, readBody
  *   authMode: 'none'|'bearer'|'basic'|'apiKey'|'login'
- *   -- static: authToken, authUser, authPass, authHeader, authQuery, authKey
+ *   -- apiKey: authHeader, authQuery
  *   -- login:  loginUrl, loginMethod, loginBody, loginHeaders, tokenFrom,
  *              tokenPath, cookieName, tokenInject, tokenHeader, tokenQuery,
  *              tokenBodyKey, tokenRefreshMinutes
+ * Credentials are not in the project: they are in the device security storage
+ * (devicesSecurity), like the other drivers: { uid, pwd, token, apiKey }.
  * Placeholders accepted in readBody/headers/query/write.template:
  *   {token} {username} {password}
  */
@@ -39,6 +41,9 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     var streams = [];          // open SSE streams
     var streamTimers = [];     // reconnect timers
     var stopped = false;
+    var streamGeneration = 0;  // incremented by stopStreams: a stream opened before is dropped
+    var getProperty = null;    // function to ask the stored property (security)
+    var security = {};         // { uid, pwd, token, apiKey }
 
     // Token/cookie obtained in 'login' mode
     var currentToken = null;
@@ -57,29 +62,47 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     function authConfig(property) {
-        const auth = parseJson(property.auth);
         return {
-            mode: auth.mode || property.authMode || 'none',
-            token: auth.token || property.authToken,
-            user: auth.user || property.authUser,
-            pass: auth.pass || property.authPass,
-            headerName: auth.headerName || property.authHeader,
-            queryName: auth.queryName || property.authQuery,
-            apiKey: auth.apiKey || property.authKey,
+            mode: property.authMode || 'none',
+            // secrets, from the device security storage
+            token: security.token,
+            user: security.uid,
+            pass: security.pwd,
+            apiKey: security.apiKey,
+            headerName: property.authHeader,
+            queryName: property.authQuery,
             // login
-            loginUrl: auth.loginUrl || property.loginUrl,
-            loginMethod: auth.loginMethod || property.loginMethod || 'POST',
-            loginBody: auth.loginBody || property.loginBody,
-            loginHeaders: auth.loginHeaders || property.loginHeaders,
-            tokenFrom: auth.tokenFrom || property.tokenFrom || 'json',
-            tokenPath: auth.tokenPath || property.tokenPath,
-            cookieName: auth.cookieName || property.cookieName,
-            tokenInject: auth.tokenInject || property.tokenInject || 'headerBearer',
-            tokenHeader: auth.tokenHeader || property.tokenHeader,
-            tokenQuery: auth.tokenQuery || property.tokenQuery,
-            tokenBodyKey: auth.tokenBodyKey || property.tokenBodyKey || 'authToken',
-            refreshMinutes: Number(auth.refreshMinutes || property.tokenRefreshMinutes || 0),
+            loginUrl: property.loginUrl,
+            loginMethod: property.loginMethod || 'POST',
+            loginBody: property.loginBody,
+            loginHeaders: property.loginHeaders,
+            tokenFrom: property.tokenFrom || 'json',
+            tokenPath: property.tokenPath,
+            cookieName: property.cookieName,
+            tokenInject: property.tokenInject || 'headerBearer',
+            tokenHeader: property.tokenHeader,
+            tokenQuery: property.tokenQuery,
+            tokenBodyKey: property.tokenBodyKey || 'authToken',
+            refreshMinutes: Number(property.tokenRefreshMinutes || 0),
         };
+    }
+
+    /**
+     * Ask the stored security property: { uid, pwd, token, apiKey }
+     */
+    async function _loadSecurity() {
+        security = {};
+        if (!getProperty) {
+            return;
+        }
+        try {
+            const result = await getProperty({ query: 'security', name: data.id });
+            if (result && result.value && result.value !== 'null') {
+                security = JSON.parse(result.value) || {};
+            }
+        } catch (err) {
+            logger.error(`'${data.name}' [iothttp] security load error: ${err}`);
+        }
     }
 
     function applyPlaceholders(value) {
@@ -303,7 +326,10 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     async function startGroupStream(group) {
-        if (stopped) return;
+        // one stream per group: already open or opening
+        if (stopped || group.streaming) return;
+        group.streaming = true;
+        const generation = streamGeneration;
         try {
             try { await ensureToken(false); } catch (_e) { /* login falhou, tenta mesmo assim */ }
             const reqMethod = String(group.method || 'GET').toUpperCase();
@@ -318,10 +344,30 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             if (!['GET', 'HEAD'].includes(reqMethod) && Object.keys(readBody).length > 0) cfg.data = readBody;
             const res = await axios.request(cfg);
             const stream = res.data;
-            streams.push({ group, stream });
+            if (generation !== streamGeneration) {
+                // stopped (disconnect or reload) while opening
+                if (typeof stream.destroy === 'function') stream.destroy();
+                return;
+            }
+            const entry = { group, stream };
+            streams.push(entry);
+            let closed = false;
+            // 'error' and 'end' may both arrive: close and reconnect only once
+            const onClosed = () => {
+                if (closed) return;
+                closed = true;
+                streams = streams.filter((s) => s !== entry);
+                if (generation === streamGeneration) scheduleReconnect(group);
+            };
             let buffer = '';
+            let skipLF = false;
             stream.on('data', (chunk) => {
-                buffer += chunk.toString('utf8');
+                // SSE allows CRLF and CR line endings: normalized to LF. A chunk ending
+                // with \r may be split from its \n, which is dropped from the next chunk.
+                let text = chunk.toString('utf8');
+                if (skipLF && text.startsWith('\n')) text = text.slice(1);
+                skipLF = text.endsWith('\r');
+                buffer += text.replace(/\r\n?/g, '\n');
                 let idx;
                 while ((idx = buffer.indexOf('\n\n')) >= 0) {
                     const block = buffer.slice(0, idx);
@@ -330,22 +376,35 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 }
             });
             stream.on('error', (err) => {
+                if (generation !== streamGeneration) return;   // destroyed by stopStreams
                 logger.error(`'${data.name}' [iothttp] stream ${group.path} error: ${err.message}`);
-                _emitStatus('connect-error');
-                scheduleReconnect(group);
+                if (lastStatus !== 'connect-error') _emitStatus('connect-error');
+                onClosed();
             });
-            stream.on('end', () => scheduleReconnect(group));
+            stream.on('end', onClosed);
+            stream.on('close', onClosed);
             logger.info(`'${data.name}' [iothttp] SSE stream open on ${group.path}`, true);
         } catch (err) {
+            if (generation !== streamGeneration) return;
             logger.error(`'${data.name}' [iothttp] stream ${group.path} failed: ${err.message}`);
-            _emitStatus('connect-error');
+            // login mode: a 401 means the token is no longer valid, log in again at the reconnect
+            if (err && err.response && err.response.status === 401 && authConfig(data.property || {}).mode === 'login') {
+                currentToken = null;
+                currentCookie = null;
+            }
+            if (lastStatus !== 'connect-error') _emitStatus('connect-error');
             scheduleReconnect(group);
         }
     }
 
+    // The group stays 'streaming' until the timer: the polling does not reopen it before.
     function scheduleReconnect(group) {
         if (stopped) return;
-        const t = setTimeout(() => startGroupStream(group), 3000);
+        const t = setTimeout(() => {
+            streamTimers = streamTimers.filter((timer) => timer !== t);
+            group.streaming = false;
+            startGroupStream(group);
+        }, 3000);
         streamTimers.push(t);
     }
 
@@ -353,8 +412,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         for (const group of readGroups) startGroupStream(group);
     }
 
+    // Streams of an older generation (opening, open or waiting a reconnect) are dropped
+    // and never change the groups again.
     function stopStreams() {
         stopped = true;
+        streamGeneration++;
+        for (const group of readGroups) group.streaming = false;
         for (const t of streamTimers) clearTimeout(t);
         streamTimers = [];
         for (const s of streams) {
@@ -365,11 +428,24 @@ function HTTPclient(_data, _logger, _events, _runtime) {
 
     // ---- lifecycle --------------------------------------------------------
     this.connect = function () {
-        return new Promise(function (resolve, reject) {
+        return new Promise(async function (resolve, reject) {
             stopped = false;
+            // credentials may have changed: reload them and log in again
+            await _loadSecurity();
+            currentToken = null;
+            currentCookie = null;
+            tokenFetchedAt = 0;
             if (baseUrl() || (data.property && data.property.getTags)) {
                 connected = true;
-                _emitStatus('connect-ok');
+                // Reference for the read timeout: without a successful read for three
+                // polling periods the device goes in error (also when the endpoint has
+                // never answered) and the device manager reconnects it.
+                lastTimestampRequest = new Date().getTime();
+                // After an error, a reconnect keeps the error until a read succeeds
+                // (no ok/error flicker at every reconnect attempt).
+                if (lastStatus !== 'connect-error') {
+                    _emitStatus('connect-ok');
+                }
                 resolve();
             } else {
                 connected = false;
@@ -391,6 +467,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     this.isConnected = function () { return connected; }
+    this.bindGetProperty = function (fnc) { getProperty = fnc; }
     this.bindAddDaq = function (fnc) { this.addDaq = fnc; }
     this.addDaq = null;
     this.lastReadTimestamp = () => lastTimestampValue;
@@ -412,12 +489,11 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             readGroups = Object.values(groups);
             groupSnapshots = {};
             logger.info(`'${data.name}' [iothttp] data loaded (${Object.keys(data.tags).length} tags, ${readGroups.length} endpoints)`, true);
-            // In streaming mode, (re)open the SSE streams.
-            if (isStreamMode()) {
-                stopStreams();
-                stopped = false;
-                startStreams();
-            }
+            // Close the streams of the previous configuration (also when the stream mode
+            // was switched off): the polling opens the new ones once connected, with the
+            // credentials loaded by connect().
+            stopStreams();
+            stopped = false;
         } catch (err) {
             logger.error(`'${data.name}' [iothttp] load error! ${err}`);
         }
@@ -499,7 +575,14 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     this.polling = async function () {
         // Streaming mode (SSE): no HTTP polling, just keep the streams alive.
         if (isStreamMode()) {
-            if (streams.length === 0 && !stopped) startStreams();
+            // opens only the missing streams (one per group)
+            if (!stopped) startStreams();
+            // An open stream is a live connection also without events (values that
+            // rarely change): keep the read timestamp alive, as the MQTT driver does,
+            // so the device is not reported as stale.
+            if (readGroups.length > 0 && streams.length === readGroups.length) {
+                lastTimestampValue = new Date().getTime();
+            }
             return;
         }
         if (!_checkWorking(true)) {
@@ -536,9 +619,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 _emitValues(varsValue);
                 if (lastStatus !== 'connect-ok') _emitStatus('connect-ok');
                 connected = true;
-            } else if (lastTimestampRequest && (lastTimestampRequest + (data.polling * 3)) < new Date().getTime()) {
+            } else if (readGroups.length === 0) {
+                // no tags: nothing to read, nothing failed
+                lastTimestampRequest = new Date().getTime();
+            } else if ((lastTimestampRequest + (Number(data.polling) || 1000) * 3) < new Date().getTime()) {
                 connected = false;
-                _emitStatus('connect-error');
+                if (lastStatus !== 'connect-error') _emitStatus('connect-error');
             }
             _checkWorking(false);
         } catch (reason) {
@@ -606,7 +692,9 @@ module.exports = {
         return new HTTPclient(data, logger, events, runtime);
     },
     // Run a single read (used by the "Test read" button in the UI).
-    testRequest: async function ({ property = {}, tag = {} } = {}) {
+    // Credentials come from the device security storage: { uid, pwd, token, apiKey }.
+    testRequest: async function ({ property = {}, tag = {}, security = {} } = {}) {
+        security = security || {};
         const parseJson = (v) => {
             if (!v) return {};
             if (typeof v === 'object') return v;
@@ -625,13 +713,13 @@ module.exports = {
             const headers = Object.assign({}, parseJson(property.headers));
             const params = Object.assign({}, parseJson(property.query));
             const mode = property.authMode || 'none';
-            if (mode === 'bearer' && property.authToken) {
-                headers['Authorization'] = `Bearer ${property.authToken}`;
-            } else if (mode === 'basic' && (property.authUser || property.authPass)) {
-                headers['Authorization'] = 'Basic ' + Buffer.from(`${property.authUser || ''}:${property.authPass || ''}`).toString('base64');
-            } else if (mode === 'apiKey' && property.authKey) {
-                if (property.authHeader) headers[property.authHeader] = property.authKey;
-                if (property.authQuery) params[property.authQuery] = property.authKey;
+            if (mode === 'bearer' && security.token) {
+                headers['Authorization'] = `Bearer ${security.token}`;
+            } else if (mode === 'basic' && (security.uid || security.pwd)) {
+                headers['Authorization'] = 'Basic ' + Buffer.from(`${security.uid || ''}:${security.pwd || ''}`).toString('base64');
+            } else if (mode === 'apiKey' && security.apiKey) {
+                if (property.authHeader) headers[property.authHeader] = security.apiKey;
+                if (property.authQuery) params[property.authQuery] = security.apiKey;
             }
             const method = String(tag.readMethod || property.method || 'GET').toUpperCase();
             const cfg = { method, url, headers, params, timeout: Number(property.timeout) || 5000 };

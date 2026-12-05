@@ -534,12 +534,9 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
                         device.property.query = tempdevice.property.query;
                         device.property.readBody = tempdevice.property.readBody;
                         device.property.authMode = tempdevice.property.authMode;
-                        device.property.authToken = tempdevice.property.authToken;
-                        device.property.authUser = tempdevice.property.authUser;
-                        device.property.authPass = tempdevice.property.authPass;
+                        // IoTHTTP credentials are saved in the device security (setDevice), not here
                         device.property.authHeader = tempdevice.property.authHeader;
                         device.property.authQuery = tempdevice.property.authQuery;
-                        device.property.authKey = tempdevice.property.authKey;
                         device.property.loginUrl = tempdevice.property.loginUrl;
                         device.property.loginMethod = tempdevice.property.loginMethod;
                         device.property.loginBody = tempdevice.property.loginBody;
