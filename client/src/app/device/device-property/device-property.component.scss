@@ -189,6 +189,66 @@
         }
     }
 
+    .iothttp-config {
+        width: 100%;
+
+        .my-form-field.block {
+            display: block;
+        }
+
+        mat-select,
+        input,
+        textarea {
+            box-sizing: border-box;
+            width: 100% !important;
+        }
+
+        textarea {
+            resize: vertical;
+        }
+    }
+
+    .iothttp-connection-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 100px auto auto;
+        align-items: end;
+        gap: 12px;
+        width: 100%;
+        margin-bottom: 10px;
+
+        > .my-form-field {
+            display: block !important;
+            min-width: 0;
+        }
+
+        .iothttp-toggle {
+            text-align: center;
+
+            mat-slide-toggle {
+                display: block;
+                height: 32px;
+                padding-top: 4px;
+            }
+        }
+    }
+
+    .iothttp-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 10px 12px;
+        width: 100%;
+        margin-bottom: 10px;
+
+        > .my-form-field {
+            display: block !important;
+            min-width: 0;
+        }
+
+        .iothttp-wide {
+            grid-column: 1 / -1;
+        }
+    }
+
     .name-field input,
     .my-form-field.block input,
     .my-form-field[style*="display: block"] input {
@@ -348,5 +408,16 @@
     padding-right: 5px !important;
 }
 
-.iot-help { font-size: 12px; color: #9aa4b2; margin-left: 12px; margin-top: 18px; }
+// Same look as the info notes in the application settings (.node-red-info).
+.iot-help {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-left: 3px solid var(--formInputBorderFocus);
+    border-radius: 2px;
+    background-color: var(--formInputBackground);
+    color: var(--formInputColor);
+    font-size: 11px;
+    line-height: 14px;
+    opacity: 0.85;
+}
 .iot-invalid { font-size: 11px; color: #e57373; margin-top: 2px; }

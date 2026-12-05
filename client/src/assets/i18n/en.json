@@ -2077,6 +2077,7 @@
   "device.iothttp-user": "User",
   "device.iothttp-password": "Password",
   "device.iothttp-optional": "(optional)",
+  "device.iothttp-placeholders-info": "Do not write credentials in clear in headers, query parameters or bodies: use the placeholders {token}, {username} and {password}, replaced with the credentials saved for this device.",
     "ar.markers-notice-title": "AR Markers",
     "ar.markers-notice-message": "AR markers connect a printed QR marker to a FUXA view. Create a marker, assign it to a view, download and print the QR code, then open the AR URL from a mobile device on the same network and point the camera at the marker.",
     "ar.markers-notice-hide": "Do not show this message again",

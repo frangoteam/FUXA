@@ -335,6 +335,10 @@ export class DeviceSecurity {
     caCertificateFileName: string;
     /** SNMP v3 privacy (encryption) key, the authentication key is in password */
     privKey: string;
+    /** IoTHTTP bearer token */
+    token: string;
+    /** IoTHTTP API key */
+    apiKey: string;
 }
 
 export enum DeviceType {

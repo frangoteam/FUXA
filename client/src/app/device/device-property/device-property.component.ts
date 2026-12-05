@@ -81,14 +81,30 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	parserType = ['JSON'];//, 'CSV'];
 	hostInterfaces = [];
 	httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+	private iotBaseReadMethods = ['GET', 'POST'];
+
+	// Read methods offered for the IoTHTTP device: GET/POST only; a legacy value
+	// (PUT/PATCH/DELETE) saved by an earlier version stays visible.
+	get iotReadMethods(): string[] {
+		const method = this.data?.device?.property?.method;
+		return method && !this.iotBaseReadMethods.includes(method) ? [method, ...this.iotBaseReadMethods] : this.iotBaseReadMethods;
+	}
 
 	// IoTHTTP driver ready-made profiles
 	iotProfile = 'custom';
 	iotProfiles = ['custom', 'firebase', 'restToken', 'basic', 'oauth', 'apiKeyHeader'];
 
+	// Fields set by the profiles: a profile resets them first, so nothing is left over
+	// from the previous one (e.g. the Firebase query key with the API key header profile).
+	// Values typed by the user (token, user, password, API key, login URL, headers) are kept.
+	private iotProfileFields = ['authMode', 'authHeader', 'authQuery', 'loginMethod', 'loginBody',
+		'tokenFrom', 'tokenPath', 'tokenInject', 'tokenRefreshMinutes'];
+
 	applyIotProfile(profile: string) {
 		const p = this.data && this.data.device ? this.data.device.property : null;
-		if (!p) { return; }
+		// 'custom' keeps the current values, to edit them by hand.
+		if (!p || profile === 'custom') { return; }
+		this.iotProfileFields.forEach(field => p[field] = undefined);
 		if (profile === 'firebase') {
 			p.method = 'GET';
 			p.authMode = 'apiKey';
@@ -112,7 +128,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		} else if (profile === 'apiKeyHeader') {
 			p.method = 'GET';
 			p.authMode = 'apiKey';
-			p.authHeader = p.authHeader || 'X-API-Key';
+			p.authHeader = 'X-API-Key';
 		}
 	}
 
@@ -238,7 +254,8 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		});
 		// check security
 		if (this.data.device.id && (this.data.device.type === DeviceType.OPCUA || this.data.device.type === DeviceType.MQTTclient
-			|| this.data.device.type === DeviceType.ODBC || this.data.device.type === DeviceType.SNMP)) {
+			|| this.data.device.type === DeviceType.ODBC || this.data.device.type === DeviceType.SNMP
+			|| this.data.device.type === DeviceType.IoTHTTP)) {
 			this.projectService.getDeviceSecurity(this.data.device.id).pipe(
 				delay(500)
 			).subscribe(result => {
@@ -528,6 +545,15 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 				};
 				return result;
 			}
+		} else if (this.data.device.type === DeviceType.IoTHTTP) {
+			// Always returned, also empty: a credential removed in the dialog must be
+			// removed from the storage too (an empty value is not saved).
+			return <DeviceSecurityGeneral>{
+				uid: this.security.username || '',
+				pwd: this.security.password || '',
+				token: this.security.token || '',
+				apiKey: this.security.apiKey || ''
+			};
 		}
 		return null;
 	}
@@ -541,6 +567,8 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 			this.security.clientId = value.clientId;
 			this.security.grant_type = value.gt;
 			this.security.privKey = value.privKey;
+			this.security.token = value.token;
+			this.security.apiKey = value.apiKey;
 			if (value.uid || value.pwd || value.clientId) {
 				this.panelProperty?.open();
 			}
@@ -609,4 +637,6 @@ interface DeviceSecurityGeneral {
 	pkey: string;
 	caCert: string;
 	privKey: string;
+	token?: string;
+	apiKey?: string;
 }
