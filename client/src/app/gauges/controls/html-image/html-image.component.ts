@@ -87,7 +87,7 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                             ...gaugeSettings.property,
                             type: HtmlImageComponent.propertyWidgetType,
                             svgGuid: svgGuid,
-                            svgContent: svgImageContainer.innerHTML,
+                            svgContent: new XMLSerializer().serializeToString(svgElement),
                             scriptContent: { moduleId: moduleId, content: widgetResult?.content },
                             varsToBind: Utils.mergeArray([widgetResult?.vars, gaugeSettings.property.varsToBind], 'originalName')
                         };
@@ -124,7 +124,7 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                 const boxSize = SvgUtils.getSvgSize(svgImageContainer.parentElement);
                 svgElement.setAttribute('width', boxSize.width.toString());
                 svgElement.setAttribute('height', boxSize.height.toString());
-                gaugeSettings.property.svgContent = svgImageContainer.innerHTML;
+                gaugeSettings.property.svgContent = new XMLSerializer().serializeToString(svgElement);
             }
         }
     }
