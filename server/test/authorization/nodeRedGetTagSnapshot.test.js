@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { cloneMessage } = require('@node-red/util').util;
+const { cloneMessage } = require('../helpers/node-red-util');
 const register = require('../../integrations/node-red/node-red-contrib-fuxa/nodes/fuxa-get-tag');
 
 describe('Node-RED get-tag payload snapshots', function () {
