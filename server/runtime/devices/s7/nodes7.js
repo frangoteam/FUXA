@@ -19,6 +19,7 @@
 'use strict';
 
 const deviceUtils = require('../device-utils');
+const { toBoolean } = require('./boolean');
 
 /** Readable text for anything a library may hand back as an error. */
 function errorText(err) {
@@ -340,27 +341,6 @@ function Nodes7S7(data, logger, events, runtime) {
     }
 
     // ---- write ---------------------------------------------------------------
-    /**
-     * Converte o valor para booleano antes de escrever em tag Bool.
-     *
-     * O writer de bit do nodes7 faz `writeUInt8(value === true ? 1 : 0)`, ou seja,
-     * só `true` estrito liga o bit. `1` numérico (ou `"1"`) era aceito pela
-     * calculadora de valor bruto e chegava como número; o bit permanecia false
-     * sem erro visível. Mesma normalização já aplicada ao driver snap7.
-     */
-    function toBooleanValue(value) {
-        if (typeof value === 'boolean') return value;
-        if (typeof value === 'number') return Number.isFinite(value) ? value !== 0 : false;
-        if (typeof value === 'string') {
-            const text = value.trim().toLowerCase();
-            if (text === 'true' || text === 'on' || text === '1') return true;
-            if (text === 'false' || text === 'off' || text === '0') return false;
-            const parsed = Number(text);
-            return Number.isFinite(parsed) ? parsed !== 0 : false;
-        }
-        return Boolean(value);
-    }
-
     this.setValue = async function (sigid, value) {
         const meta = self.byId[sigid];
         if (!meta) return false;
@@ -370,7 +350,7 @@ function Nodes7S7(data, logger, events, runtime) {
         }
         let normalized = await deviceUtils.tagRawCalculator(value, data.tags[sigid], runtime);
         if (meta.type === 'Bool') {
-            normalized = toBooleanValue(normalized);
+            normalized = toBoolean(normalized);
         }
         return new Promise((resolve) => {
             try {
