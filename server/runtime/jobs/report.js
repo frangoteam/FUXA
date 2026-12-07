@@ -91,6 +91,8 @@ function Report(_property, _runtime) {
                 let docPath = path.join(runtime.settings.reportsDir,`${property.name}_${utils.getDate(new Date())}.pdf`);
                 pdfDoc = pdfmake.createPdfKitDocument(content, {});
                 const stream = fs.createWriteStream(docPath);
+                stream.on("error", reject);
+                pdfDoc.on("error", reject);
                 pdfDoc.pipe(stream);
                 pdfDoc.end();
                 stream.on("finish", function() {
