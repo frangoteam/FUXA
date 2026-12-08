@@ -214,7 +214,9 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
             this.viewLoaded = true;
             return;
         }
-        if (this.viewIdPrefix) {
+        // prefix the gauge ids only for views bound with context variables (Panel, card, dialog),
+        // so instances of the same view bound to different tags don't conflict; views without mapping keep the project ids
+        if (this.viewIdPrefix && this.hasVariablesMapping()) {
             view = FuxaViewComponent.scopeView(view, this.viewIdPrefix);
         }
         try {
@@ -869,6 +871,13 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         view.items = view.items ?? {};
         view.variables = view.variables ?? {};
         return view;
+    }
+
+    /**
+     * true if the view is bound with at least one context variable
+     */
+    private hasVariablesMapping(): boolean {
+        return Array.isArray(this.variablesMapping) && this.variablesMapping.some(mapping => !!mapping?.from?.variableId);
     }
 
     /**
