@@ -491,8 +491,8 @@ export class GaugesManager {
     }
 
 
-    getBindSignalsValue(ga: GaugeSettings): Variable[] {
-        let signals = this.getBindSignals(ga);
+    getBindSignalsValue(ga: GaugeSettings, sourceDeviceTags?: Tag[]): Variable[] {
+        let signals = this.getBindSignals(ga, sourceDeviceTags);
         let result = [];
         if (signals) {
             signals.forEach(sigId => {

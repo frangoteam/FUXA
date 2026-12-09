@@ -355,7 +355,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                             }
                         }
                         // get the the last signal value in memory of gauge, is important that last one is the value (variableId)
-                        variables = variables.concat(this.gaugesManager.getBindSignalsValue(items[key]));
+                        variables = variables.concat(this.gaugesManager.getBindSignalsValue(items[key], sourceTags));
                         if (variables.length) {
                             let svgeles = FuxaViewComponent.getSvgElements(gaugeSetting.id);
                             for (let y = 0; y < svgeles.length; y++) {
@@ -1053,7 +1053,6 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         card.disableDefaultClose = options?.hideClose;
         card.sourceDeviceId = options?.sourceDeviceId;
         card.zIndex = this.nextZIndex();
-        console.log('index', card.zIndex);
         if (this.parentcards) {
             this.parentcards.push(card);
         } else {

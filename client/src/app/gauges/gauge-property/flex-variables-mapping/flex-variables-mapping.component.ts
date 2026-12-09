@@ -2,6 +2,7 @@ import { Component, EventEmitter, Input, OnChanges, OnInit, Output, SimpleChange
 
 import { View } from '../../../_models/hmi';
 import { PlaceholderDevice } from '../../../_models/device';
+import { GaugesManager } from '../../gauges.component';
 import { VariableMapItemType } from '../flex-variable-map/flex-variable-map.component';
 
 @Component({
@@ -17,7 +18,7 @@ export class FlexVariablesMappingComponent implements OnInit, OnChanges {
 
     public placeholders;
 
-    constructor() {
+    constructor(private gaugesManager: GaugesManager) {
     }
 
     ngOnInit() {
@@ -57,6 +58,10 @@ export class FlexVariablesMappingComponent implements OnInit, OnChanges {
                             }
                         });
                     }
+                    // placeholders of signals not in property (chart lines, graph sources)
+                    this.gaugesManager.getBindSignals(item)?.filter(signalId => signalId?.startsWith(PlaceholderDevice.id)).forEach(variableId => {
+                        this.assignVariableTo({ variableId }, viewVariables);
+                    });
                 }
             });
         }
