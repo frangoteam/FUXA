@@ -282,12 +282,13 @@ function ADSclient(_data, _logger, _events, _runtime) {
             try {
                 var valueToSend = await deviceUtils.tagRawCalculator(_toValue(data.tags[tagId].type, value), data.tags[tagId]);
                 logger.info(`Writing ${valueToSend} to: '${data.tags[tagId].address}'`)
-                const res = await client.writeValue(data.tags[tagId].address, valueToSend)
-
+                await client.writeValue(data.tags[tagId].address, valueToSend);
+                return true;
             } catch (err) {
                 logger.error(`'${data.name}' setValue error! ${err}`);
             }
         }
+        return false;
     }
 
     /**
@@ -449,11 +450,16 @@ function ADSclient(_data, _logger, _events, _runtime) {
      */
     var _toValue = function (type, value) {
         switch (type) {
-            case Datatypes.boolean:
-                if (value && value.toLowerCase() !== 'false') {
-                    return 1;
+            case Datatypes.boolean: {
+                if (typeof value === 'boolean') {
+                    return value ? 1 : 0;
                 }
-                return 0;
+                if (typeof value === 'number') {
+                    return value !== 0 ? 1 : 0;
+                }
+                const text = String(value ?? '').trim().toLowerCase();
+                return (text === 'true' || text === '1' || text === 'on') ? 1 : 0;
+            }
             case Datatypes.number:
                 return parseFloat(value);
             default:
