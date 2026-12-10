@@ -2,7 +2,7 @@
 
 const assert = require('assert').strict;
 const EventEmitter = require('events');
-const { cloneMessage } = require('@node-red/util').util;
+const { cloneMessage } = require('../helpers/node-red-util');
 const register = require('../../integrations/node-red/node-red-contrib-fuxa/nodes/fuxa-get-tag-change');
 
 describe('Node-RED tag change values', () => {
