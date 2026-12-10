@@ -21,36 +21,46 @@
     }
 
     .work-panel {
+        display: flex;
+        flex-direction: column;
         position: absolute;
         top: 37px;
         left: 0px;
         right: 0px;
         bottom: 0px;
+        padding: 8px clamp(8px, 2vw, 24px) 0;
         background-color: var(--mat-table-background-color);
         overflow: hidden;
     }
 
-    .container {
+    .filters {
         display: flex;
-        flex-direction: column;
-        min-width: 300px;
-        position: absolute;
-        bottom: 0px;
-        top: 0px;
-        left:0px;
-        right:0px;
-        overflow-y: auto;
+        margin-bottom: 8px;
+
+        .my-form-field {
+            display: flex;
+            flex-wrap: wrap;
+            min-width: 0;
+        }
+
+        span {
+            flex-basis: 100%;
+        }
+
+        input {
+            width: 450px;
+            min-width: 0;
+        }
     }
 
-    .filter {
-        display: inline-block;
-        min-height: 60px;
-        padding: 8px 24px 0;
+    .container {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
     }
 
-    .filter .mat-form-field {
-        font-size: 14px;
-        width: 100%;
+    .no-results {
+        margin: 16px;
     }
 
     .table {
@@ -59,12 +69,17 @@
 
     .mat-table {
         width: 100%;
-        border-bottom: 1px solid rgb(81, 81, 81);
+        min-width: 1080px;
     }
 
     .mat-row {
-        min-height: 40px;
-        height: 43px !important;
+        min-height: 34px;
+
+        button.mat-mdc-icon-button {
+            // The global dark theme fixes icon buttons at 40px with !important.
+            width: 32px !important;
+            height: 32px !important;
+        }
     }
 
     .mat-cell {
@@ -89,69 +104,43 @@
 
     .mat-column-select {
         overflow: visible;
-        flex: 0 0 80px;
+        flex: 0 0 56px;
+        padding-inline: 8px;
+        justify-content: center;
     }
 
     .mat-column-name {
-        flex: 1 1 200px;
+        flex: 1 1 220px;
+        min-width: 136px;
     }
 
-
     .mat-column-device {
-        flex: 2 1 350px;
+        flex: 2 1 380px;
+        min-width: 200px;
     }
 
     .mat-column-highhigh {
-        flex: 0 0 140px;
+        flex: 0 0 128px;
     }
 
-    .mat-column-high {
-        flex: 0 0 140px;
-    }
-    .mat-column-low {
-        flex: 0 0 140px;
-    }
-    .mat-column-info {
-        flex: 0 0 140px;
-    }
+    .mat-column-high,
+    .mat-column-low,
+    .mat-column-info,
     .mat-column-actions {
-        flex: 0 0 140px;
+        flex: 0 0 112px;
     }
     .mat-column-value {
         flex: 0 0 800px;
     }
 
     .mat-column-remove {
-        flex: 0 0 120px;
+        flex: 0 0 112px;
         justify-content: flex-end;
-    }
-
-    .selectidthClass{
-        flex: 0 0 50px;
     }
 
     .message-error {
         display: inline-block;
         color:red;
-    }
-
-    .my-header-filter ::ng-deep .mat-sort-header-button {
-        display: block;
-        text-align: left;
-        margin-top: 5px;
-    }
-
-    .my-header-filter ::ng-deep .mat-sort-header-arrow {
-        top: -12px;
-        right: 20px;
-    }
-
-    .my-header-filter-input {
-        display: block;
-        margin-top: 4px;
-        margin-bottom: 6px;
-        padding: 3px 1px 3px 2px;
-        border-radius: 2px;
     }
 
     .spinner {
