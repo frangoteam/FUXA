@@ -19,6 +19,7 @@
 'use strict';
 
 const deviceUtils = require('../device-utils');
+const { toBoolean } = require('./boolean');
 
 /** Readable text for anything a library may hand back as an error. */
 function errorText(err) {
@@ -347,7 +348,10 @@ function Nodes7S7(data, logger, events, runtime) {
             logger.warn(`'${data.name}' [nodes7] write ignored on Byte tag (${meta.address}) — it is read as WORD`);
             return false;
         }
-        const normalized = await deviceUtils.tagRawCalculator(value, data.tags[sigid], runtime);
+        let normalized = await deviceUtils.tagRawCalculator(value, data.tags[sigid], runtime);
+        if (meta.type === 'Bool') {
+            normalized = toBoolean(normalized);
+        }
         return new Promise((resolve) => {
             try {
                 client.writeItems([sigid], [normalized], (err) => {
