@@ -45,6 +45,10 @@
             <ng-container matColumnDef="options">
                 <mat-header-cell *matHeaderCellDef></mat-header-cell>
                 <mat-cell *matCellDef="let element">
+                    <button mat-icon-button *ngIf="hasPermission(element)" (click)="onEditScriptPermission(element)" class="permission"
+                            matTooltip="{{'scripts.list-permission' | translate}}">
+                        <mat-icon>lock</mat-icon>
+                    </button>
                     <button mat-icon-button [matMenuTriggerFor]="optionsgMenu" class="options" matTooltip="{{'scripts.list-options' | translate}}">
                         <mat-icon>more_vert</mat-icon>
                     </button>
