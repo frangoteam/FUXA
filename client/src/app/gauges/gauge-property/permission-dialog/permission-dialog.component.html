@@ -8,6 +8,10 @@
             <span class="label">{{'dlg.gauge-permission-label' | translate}}</span>
             <sel-options class="block" #seloptions [selected]="selected" [options]="options" [extSelected]="extension"></sel-options>
         </div>
+        <div *ngIf="data.applyToTags !== undefined" class="my-form-field block mb10">
+            <mat-checkbox [(ngModel)]="data.applyToTags">{{'dlg.permission-apply-to-tags' | translate}}</mat-checkbox>
+            <div class="permission-hint">{{'dlg.permission-apply-to-tags-hint' | translate}}</div>
+        </div>
     </div>
     <div mat-dialog-actions class="dialog-action">
         <button mat-raised-button (click)="onNoClick()">{{'dlg.cancel' | translate}}</button>

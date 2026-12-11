@@ -91,6 +91,8 @@ export interface PermissionData {
         enabled: string[];
     };
     mode?: PermissionMode;
+    /** Device only: apply the permission to all its tags too (undefined = option not shown) */
+    applyToTags?: boolean;
     /** Optional translation keys to override the default labels (Show/Enabled) */
     labels?: PermissionLabels;
 }

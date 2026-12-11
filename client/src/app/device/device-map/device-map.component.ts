@@ -493,7 +493,7 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
                     device.type = tempdevice.type;
                     device.enabled = tempdevice.enabled;
                     device.polling = tempdevice.polling;
-                    // read/write permission inherited by all the device tags
+                    // read/write permission of the device, optionally inherited by its tags
                     if (tempdevice.permission) {
                         device.permission = tempdevice.permission;
                     } else {
@@ -503,6 +503,11 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
                         device.permissionRoles = tempdevice.permissionRoles;
                     } else {
                         delete device.permissionRoles;
+                    }
+                    if (tempdevice.permissionTags) {
+                        device.permissionTags = true;
+                    } else {
+                        delete device.permissionTags;
                     }
                     if (this.appService.isClientApp || this.appService.isDemoApp) {
                         delete device.property;

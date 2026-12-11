@@ -138,6 +138,8 @@
     "dlg.gauge-permission-enabled": "Aktiviert",
     "dlg.tag-permission-read": "Lesen",
     "dlg.tag-permission-write": "Schreiben",
+    "dlg.permission-apply-to-tags": "Auf alle Tags anwenden",
+    "dlg.permission-apply-to-tags-hint": "Ohne diese Option gilt die Berechtigung nur für das Gerät (Aktivieren, Eigenschaften)",
     "date.range-start": "Datum Beginn",
     "date.range-end": "Datum Ende",
     "general.search-up": "SUCHE",

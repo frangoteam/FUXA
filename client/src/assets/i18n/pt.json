@@ -140,6 +140,8 @@
     "dlg.gauge-permission-enabled": "Ativado",
     "dlg.tag-permission-read": "Ler",
     "dlg.tag-permission-write": "Escrever",
+    "dlg.permission-apply-to-tags": "Aplicar a todas as tags",
+    "dlg.permission-apply-to-tags-hint": "Caso contrário, a autorização se aplica apenas ao dispositivo (ativar, propriedades)",
     "date.range-start": "Data de início",
     "date.range-end": "Data final",
     "general.search-up": "PESQUISA",

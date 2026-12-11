@@ -165,11 +165,38 @@ describe('tag permission', function () {
     describe('device permission', function () {
         // device: read Viewer|Operator, write Operator
         const devicePermission = ((VIEWER | OPERATOR) << 8) | OPERATOR;
-        function makeDevice(tags, permission, permissionRoles) {
-            return { id: 'dev2', permission: permission, permissionRoles: permissionRoles, tags: tags };
+        // permission applied to the tags too (permissionTags), as in most of the following tests
+        function makeDevice(tags, permission, permissionRoles, permissionTags = true) {
+            return { id: 'dev2', permission: permission, permissionRoles: permissionRoles, permissionTags: permissionTags, tags: tags };
         }
 
-        it('is inherited by all the tags of the device', function () {
+        it('is not inherited by the tags by default', function () {
+            tagPermission.init(makeRuntime());
+            const device = makeDevice({ a: { id: 'a' }, b: { id: 'b', permission: ENGINEER << 8 } }, devicePermission);
+            delete device.permissionTags;
+            tagPermission.rebuild([device]);
+            assert.strictEqual(tagPermission.isActive(), true);
+            assert.strictEqual(tagPermission.isRestricted('a'), false);
+            assert.strictEqual(tagPermission.hasRestrictedTags('dev2'), true);    // 'b' has its own permission
+            assert.deepStrictEqual(tagPermission.check(ENGINEER, 'a'), { read: true, write: true });
+            // only the tag rule
+            assert.deepStrictEqual(tagPermission.check(ENGINEER, 'b'), { read: true, write: true });
+            assert.deepStrictEqual(tagPermission.check(OPERATOR, 'b'), { read: false, write: true });
+            // the device operations keep the device rule
+            assert.deepStrictEqual(tagPermission.checkDevice(VIEWER, 'dev2'), { read: true, write: false });
+            assert.deepStrictEqual(tagPermission.checkDevice(ENGINEER, 'dev2'), { read: false, write: false });
+        });
+
+        it('with only the device permission not inherited: no restricted tag', function () {
+            tagPermission.init(makeRuntime({ userRole: true }));
+            tagPermission.rebuild([makeDevice({ a: { id: 'a' } }, 0, { show: [], enabled: ['r-dev'] }, false)]);
+            assert.strictEqual(tagPermission.isActive(), true);
+            assert.strictEqual(tagPermission.hasRestrictedTags('dev2'), false);
+            assert.strictEqual(tagPermission.getDeniedReadAll({ groups: 0, info: { roles: [] } }).size, 0);
+            assert.strictEqual(tagPermission.checkDevice({ groups: 0, info: { roles: [] } }, 'dev2').write, false);
+        });
+
+        it('is inherited by all the tags of the device with permissionTags', function () {
             tagPermission.init(makeRuntime());
             tagPermission.rebuild([makeDevice({ a: { id: 'a' }, b: { id: 'b' } }, devicePermission)]);
             assert.strictEqual(tagPermission.isRestricted('a'), true);

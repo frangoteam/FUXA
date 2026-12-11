@@ -570,7 +570,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		return true;
 	}
 
-	/** Device permission (inherited by all its tags): not for internal devices, their tags exist only on client side */
+	/** Device permission (device operations, optionally inherited by its tags): not for internal devices, their tags exist only on client side */
 	canPermission() {
 		return this.data.device?.type !== this.deviceType.internal;
 	}
@@ -579,7 +579,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		return hasPermissionForMode(this.data.device, this.settingsService.getSettings()?.userRole);
 	}
 
-	/** Edit device read/write permission (groups or roles), inherited by all its tags */
+	/** Edit device read/write permission (groups or roles), optionally inherited by all its tags */
 	onEditPermission() {
 		const device = this.data.device;
 		let dialogRef = this.dialog.open(PermissionDialogComponent, {
@@ -590,6 +590,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 					show: device.permissionRoles.show ? [...device.permissionRoles.show] : null,
 					enabled: device.permissionRoles.enabled ? [...device.permissionRoles.enabled] : null
 				} : null,
+				applyToTags: !!device.permissionTags,
 				labels: {
 					title: 'device.list-device-permission',
 					show: 'dlg.tag-permission-read',
@@ -608,6 +609,12 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 					device.permissionRoles = result.permissionRoles;
 				} else {
 					delete device.permissionRoles;
+				}
+				// saved only if enabled (default: permission only for the device operations)
+				if (result.applyToTags) {
+					device.permissionTags = true;
+				} else {
+					delete device.permissionTags;
 				}
 			}
 		});

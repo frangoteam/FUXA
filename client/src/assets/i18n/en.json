@@ -140,6 +140,8 @@
     "dlg.gauge-permission-enabled": "Enabled",
     "dlg.tag-permission-read": "Read",
     "dlg.tag-permission-write": "Write",
+    "dlg.permission-apply-to-tags": "Apply to all tags",
+    "dlg.permission-apply-to-tags-hint": "Without it, the authorization applies only to the device (enable, properties)",
     "date.range-start": "Date start",
     "date.range-end": "Date end",
     "general.search-up": "SEARCH",

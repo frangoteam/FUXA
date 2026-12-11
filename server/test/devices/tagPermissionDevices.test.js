@@ -16,11 +16,13 @@ const OPERATOR = 2;
 const ENGINEER = 4;
 
 // device 'plc': read Viewer|Operator, write Operator; tag 'secret' read only Operator
-function makeProjectDevices(withPermission = true) {
+// permissionTags: the device permission is inherited by its tags too
+function makeProjectDevices(withPermission = true, permissionTags = true) {
     return {
         plc: {
             id: 'plc', name: 'Plc', type: 'ModbusTCP', enabled: true, property: { address: '10.0.0.1' },
             permission: withPermission ? (((VIEWER | OPERATOR) << 8) | OPERATOR) : undefined,
+            permissionTags: withPermission && permissionTags ? true : undefined,
             tags: {
                 open: { id: 'open', name: 'Open' },
                 secret: { id: 'secret', name: 'Secret', permission: withPermission ? OPERATOR << 8 : undefined }
@@ -48,13 +50,13 @@ describe('tag permission in the devices manager', function () {
         });
     }
 
-    function setup(withPermission = true) {
+    function setup(withPermission = true, permissionTags = true) {
         const managerPath = require.resolve('../../runtime/devices');
         delete require.cache[managerPath];
         driverWrites = [];
         daqWrites = [];
         historyQueries = [];
-        projectDevices = makeProjectDevices(withPermission);
+        projectDevices = makeProjectDevices(withPermission, permissionTags);
 
         const fakeDevice = {
             create(device) {
@@ -204,6 +206,34 @@ describe('tag permission in the devices manager', function () {
             devices.updateDevice(plc);
             assert.strictEqual(tagPermission.isRestricted('open'), false);
             assert.strictEqual(await asUser(ENGINEER, () => devices.getTagValue('secret')), 7);
+        });
+    });
+
+    describe('with device permission not applied to the tags (default)', function () {
+        beforeEach(function () {
+            setup(true, false);
+        });
+
+        it('the tags follow only their own permission', async function () {
+            assert.strictEqual(tagPermission.isActive(), true);
+            assert.strictEqual(tagPermission.isRestricted('open'), false);
+            assert.strictEqual(tagPermission.isRestricted('secret'), true);
+            assert.strictEqual(await asUser(ENGINEER, () => devices.getTagValue('open')), 7);
+            assert.strictEqual(await asUser(ENGINEER, () => devices.getTagValue('secret')), null);
+            await asUser(VIEWER, () => devices.setTagValue('open', 1));
+            assert.deepEqual(driverWrites, [['open', 1]]);
+        });
+
+        it('the device operations still need the device permission', async function () {
+            await asUser(VIEWER, () => devices.enableDevice('Plc', false));
+            assert.strictEqual(projectDevices.plc.enabled, true);
+            await asUser(VIEWER, () => devices.setDeviceProperty('Plc', { address: 'hacked' }));
+            assert.deepEqual(projectDevices.plc.property, { address: '10.0.0.1' });
+            assert.strictEqual(await asUser(ENGINEER, () => devices.getDeviceProperty('Plc')), null);
+            assert.strictEqual(await asUser(VIEWER, () => devices.getDevice('Plc', true)), null);
+            assert.strictEqual(await asUser(OPERATOR, () => devices.getDevice('Plc', true)), 'comm');
+            await asUser(OPERATOR, () => devices.enableDevice('Plc', false));
+            assert.strictEqual(projectDevices.plc.enabled, false);
         });
     });
 

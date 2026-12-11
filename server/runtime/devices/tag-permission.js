@@ -6,8 +6,10 @@
  *   - permissionRoles:  { show: [roleId], enabled: [roleId] } (show = read, enabled = write)
  * Empty values mean "full access for everyone".
  *
- * Inheritance: the tags inherit the permission of their device. With permission on both,
- * the access has to pass the device first and then the tag (both rules must allow it).
+ * Device permission: by default it applies only to the operations on the device itself
+ * (enable, property, $getDevice). With device.permissionTags = true it is inherited by all
+ * its tags too: with permission on both, the access has to pass the device first and then
+ * the tag (both rules must allow it).
  *
  * Single entry point: check(userPermission, tagId) => { read, write } for the tags and
  * checkDevice(userPermission, deviceId) for the operations on the device (enable, property).
@@ -67,7 +69,7 @@ function _createIndex() {
     return {
         restrictedTags: new Map(),          // tagId => [rule] (device rule first, then tag rule)
         deviceTags: new Map(),              // deviceId => [tagId] restricted tags of the device
-        deviceRules: new Map(),             // deviceId => [rule] device with own permission
+        deviceRules: new Map(),             // deviceId => [rule] device with own permission (inherited or not)
         deviceKeys: new Map(),              // deviceId => [id, name] keys of the device with restricted tags
         restrictedDeviceKeys: new Set()     // id and name of the devices with restricted tags (values events use both)
     };
@@ -134,14 +136,16 @@ function _addDeviceToIndex(idx, device, roleMode) {
     if (!device.tags) {
         return;
     }
+    // device rule inherited by the tags only if requested, otherwise only for the device operations
+    const inheritedRule = device.permissionTags === true ? deviceRule : null;
     const ids = [];
     for (const tag of Object.values(device.tags)) {
         if (!tag || !tag.id) {
             continue;
         }
         const tagRule = _toRule(tag, roleMode);
-        if (deviceRule || tagRule) {
-            idx.restrictedTags.set(tag.id, deviceRule && tagRule ? [deviceRule, tagRule] : [deviceRule || tagRule]);
+        if (inheritedRule || tagRule) {
+            idx.restrictedTags.set(tag.id, inheritedRule && tagRule ? [inheritedRule, tagRule] : [inheritedRule || tagRule]);
             ids.push(tag.id);
         }
     }
