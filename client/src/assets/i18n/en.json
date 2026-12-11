@@ -138,6 +138,8 @@
     "dlg.gauge-permission-label": "(void = full for everyone)",
     "dlg.gauge-permission-show": "Show",
     "dlg.gauge-permission-enabled": "Enabled",
+    "dlg.tag-permission-read": "Read",
+    "dlg.tag-permission-write": "Write",
     "date.range-start": "Date start",
     "date.range-end": "Date end",
     "general.search-up": "SEARCH",
@@ -993,6 +995,8 @@
     "device.list-remove": "Remove Tag",
     "device.list-remove-all": "Remove all Tags",
     "device.list-options": "Tag options",
+    "device.list-permission": "Authorization",
+    "device.list-device-permission": "Device authorization",
     "device.list-clipboard": "Copy Tag object to clipboard",
     "device.list-direction": "Direction",
     "devices.export": "Export Connections",
@@ -2126,6 +2130,8 @@
     "msg.text-name-exist": "Text name already exists!",
     "msg.texts-text-remove": "Would you like to remove Text '{{value}}'?",
     "msg.operation-unauthorized": "Operation Unauthorized!",
+    "msg.tags-read-unauthorized": "Read not authorized: {{tags}}",
+    "msg.tags-write-unauthorized": "Write not authorized: {{tags}}",
     "msg.secret-code-required": "Secret code required to sign authentication tokens",
 
     "recipe": {

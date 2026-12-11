@@ -16,6 +16,8 @@ import { HmiService } from '../../_services/hmi.service';
 import { ConfirmDialogComponent } from '../../gui-helpers/confirm-dialog/confirm-dialog.component';
 import { Utils } from '../../_helpers/utils';
 import { TagPropertyService } from '../tag-property/tag-property.service';
+import { PermissionData, PermissionDialogComponent, hasPermissionForMode } from '../../gauges/gauge-property/permission-dialog/permission-dialog.component';
+import { SettingsService } from '../../_services/settings.service';
 
 @Component({
     selector: 'app-device-list',
@@ -60,7 +62,8 @@ export class DeviceListComponent implements OnInit, AfterViewInit {
         private translateService: TranslateService,
         private changeDetector: ChangeDetectorRef,
         private projectService: ProjectService,
-        private tagPropertyService: TagPropertyService
+        private tagPropertyService: TagPropertyService,
+        private settingsService: SettingsService
         ) { }
 
     ngOnInit() {
@@ -200,6 +203,44 @@ export class DeviceListComponent implements OnInit, AfterViewInit {
     /** Edit tag options like DAQ settings */
     onEditOptions(row) {
         this.editTagOptions([row]);
+    }
+
+    /** True if the tag has its own read/write permission (not the inherited one of the device) for the active mode */
+    hasPermission(tag: Tag): boolean {
+        return hasPermissionForMode(tag, this.settingsService.getSettings()?.userRole);
+    }
+
+    /** Edit tag read/write permission (groups or roles), checked after the device permission */
+    onEditPermission(target: Tag) {
+        let dialogRef = this.dialog.open(PermissionDialogComponent, {
+            position: { top: '60px' },
+            data: <PermissionData>{
+                permission: target.permission,
+                permissionRoles: target.permissionRoles ? {
+                    show: target.permissionRoles.show ? [...target.permissionRoles.show] : null,
+                    enabled: target.permissionRoles.enabled ? [...target.permissionRoles.enabled] : null
+                } : null,
+                labels: {
+                    show: 'dlg.tag-permission-read',
+                    enabled: 'dlg.tag-permission-write'
+                }
+            }
+        });
+        dialogRef.afterClosed().subscribe((result: PermissionData) => {
+            if (result) {
+                if (result.permission) {
+                    target.permission = result.permission;
+                } else {
+                    delete target.permission;
+                }
+                if (result.permissionRoles?.show?.length || result.permissionRoles?.enabled?.length) {
+                    target.permissionRoles = result.permissionRoles;
+                } else {
+                    delete target.permissionRoles;
+                }
+                this.projectService.setDeviceTags(this.deviceSelected);
+            }
+        });
     }
 
     onAddTag() {

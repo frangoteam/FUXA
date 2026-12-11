@@ -472,7 +472,7 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
         let dialogRef = this.dialog.open(DevicePropertyComponent, {
             disableClose: true,
             panelClass: 'dialog-property',
-            width: '450px',
+            width: '500px',
             maxWidth: 'calc(100vw - 32px)',
             data: {
                 device: tempdevice, remove: toremove, exist: exist, availableType: this.plugins,
@@ -493,6 +493,17 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
                     device.type = tempdevice.type;
                     device.enabled = tempdevice.enabled;
                     device.polling = tempdevice.polling;
+                    // read/write permission inherited by all the device tags
+                    if (tempdevice.permission) {
+                        device.permission = tempdevice.permission;
+                    } else {
+                        delete device.permission;
+                    }
+                    if (tempdevice.permissionRoles) {
+                        device.permissionRoles = tempdevice.permissionRoles;
+                    } else {
+                        delete device.permissionRoles;
+                    }
                     if (this.appService.isClientApp || this.appService.isDemoApp) {
                         delete device.property;
                     }

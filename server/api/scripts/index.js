@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 var express = require("express");
 const authJwt = require('../jwt-helper');
+const tagPermission = require('../../runtime/devices/tag-permission');
 var runtime;
 var secureFnc;
 var checkGroupsFnc;
@@ -69,9 +70,15 @@ module.exports = {
                 runtime.logger.error("api post runscript: Unauthorized");
             } else {
                 //req.body.params.script.parameters.permission = groups;
-                runtime.scriptsMgr.runScript(script, req.body.params.toLogEvent).then(function (result) {
+                // run with the user context, so the tag permissions are checked inside the script ($getTag/$setTag)
+                const denied = tagPermission.isActive() ? tagPermission.createDenied() : null;
+                tagPermission.runAsUser(permission, () => {
+                    return runtime.scriptsMgr.runScript(script, req.body.params.toLogEvent);
+                }, denied).then(function (result) {
+                    tagPermission.setResponseHeader(res, denied);
                     res.json(result);
                 }).catch(function (err) {
+                    tagPermission.setResponseHeader(res, denied);
                     if (err.code) {
                         res.status(400).json({ error: err.code, message: err.message });
                         runtime.logger.error("api post runscript: " + err.message);
@@ -99,7 +106,11 @@ module.exports = {
                 try {
                     if (runtime.scriptsMgr.sysFunctionExist(functionName)) {
                         //req.body.params.parameters.permission = groups;
-                        const result = await runtime.scriptsMgr.runSysFunction(functionName, req.body.params.parameters);
+                        const denied = tagPermission.isActive() ? tagPermission.createDenied() : null;
+                        const result = await tagPermission.runAsUser(groups, () => {
+                            return runtime.scriptsMgr.runSysFunction(functionName, req.body.params.parameters);
+                        }, denied);
+                        tagPermission.setResponseHeader(res, denied);
                         res.json(result);
                     } else {
                         res.status(400).json({ error: "not_found", message: 'script not found!'});

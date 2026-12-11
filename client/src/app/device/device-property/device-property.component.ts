@@ -11,6 +11,8 @@ import { DeviceType, DeviceSecurity, MessageSecurityMode, SecurityPolicy, Modbus
 import { Utils } from '../../_helpers/utils';
 import { DeviceEnipmoduleComponent } from '../device-enipmodule/device-enipmodule.component';
 import { ConfirmDialogComponent } from '../../gui-helpers/confirm-dialog/confirm-dialog.component';
+import { PermissionData, PermissionDialogComponent, hasPermissionForMode } from '../../gauges/gauge-property/permission-dialog/permission-dialog.component';
+import { SettingsService } from '../../_services/settings.service';
 
 @Component({
 	selector: 'app-device-property',
@@ -160,6 +162,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		private dialog: MatDialog,
 		private translateService: TranslateService,
 		private appService: AppService,
+		private settingsService: SettingsService,
 		public dialogRef: MatDialogRef<DevicePropertyComponent>,
 		@Inject(MAT_DIALOG_DATA) public data: any) {
 		this.projectService = data.projectService;
@@ -565,6 +568,49 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 			return false;
 		}
 		return true;
+	}
+
+	/** Device permission (inherited by all its tags): not for internal devices, their tags exist only on client side */
+	canPermission() {
+		return this.data.device?.type !== this.deviceType.internal;
+	}
+
+	hasPermission(): boolean {
+		return hasPermissionForMode(this.data.device, this.settingsService.getSettings()?.userRole);
+	}
+
+	/** Edit device read/write permission (groups or roles), inherited by all its tags */
+	onEditPermission() {
+		const device = this.data.device;
+		let dialogRef = this.dialog.open(PermissionDialogComponent, {
+			position: { top: '60px' },
+			data: <PermissionData>{
+				permission: device.permission,
+				permissionRoles: device.permissionRoles ? {
+					show: device.permissionRoles.show ? [...device.permissionRoles.show] : null,
+					enabled: device.permissionRoles.enabled ? [...device.permissionRoles.enabled] : null
+				} : null,
+				labels: {
+					title: 'device.list-device-permission',
+					show: 'dlg.tag-permission-read',
+					enabled: 'dlg.tag-permission-write'
+				}
+			}
+		});
+		dialogRef.afterClosed().subscribe((result: PermissionData) => {
+			if (result) {
+				if (result.permission) {
+					device.permission = result.permission;
+				} else {
+					delete device.permission;
+				}
+				if (result.permissionRoles?.show?.length || result.permissionRoles?.enabled?.length) {
+					device.permissionRoles = result.permissionRoles;
+				} else {
+					delete device.permissionRoles;
+				}
+			}
+		});
 	}
 
 	canEnable() {
