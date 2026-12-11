@@ -455,10 +455,17 @@ function ADSclient(_data, _logger, _events, _runtime) {
                     return value ? 1 : 0;
                 }
                 if (typeof value === 'number') {
-                    return value !== 0 ? 1 : 0;
+                    return (!Number.isNaN(value) && value !== 0) ? 1 : 0;
                 }
                 const text = String(value ?? '').trim().toLowerCase();
-                return (text === 'true' || text === '1' || text === 'on') ? 1 : 0;
+                if (text === 'true' || text === 'on') {
+                    return 1;
+                }
+                if (text === 'false' || text === 'off') {
+                    return 0;
+                }
+                const number = parseFloat(text);
+                return (!Number.isNaN(number) && number !== 0) ? 1 : 0;
             }
             case Datatypes.number:
                 return parseFloat(value);
