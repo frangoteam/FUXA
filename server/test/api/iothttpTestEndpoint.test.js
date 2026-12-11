@@ -36,6 +36,10 @@ describe('IoTHTTP test endpoint - security by deviceId', () => {
     before(async () => { expect = (await import('chai')).expect; });
 
     beforeEach(async () => {
+        // The other IoTHTTP suites reload the driver with a fake axios and delete its
+        // cache entry. The route requires the driver lazily, so reload it here to make
+        // sure it binds the shared axios module that our stub replaces.
+        delete require.cache[require.resolve('../../runtime/devices/iothttp')];
         getDeviceProperty = sinon.stub();
         const runtime = {
             settings: {},
