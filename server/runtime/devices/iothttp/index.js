@@ -23,6 +23,171 @@ const axios = require('axios');
 const utils = require('../../utils');
 const deviceUtils = require('../device-utils');
 
+// ---- shared helpers --------------------------------------------------------
+// The driver instance and the single "test read" request must behave the same:
+// same auth, same placeholders. Keeping the rules in one place avoids the test
+// request silently diverging from the runtime.
+function parseJson(value) {
+    if (!value) return {};
+    if (typeof value === 'object') return value;
+    try { return JSON.parse(value); } catch (_e) { return {}; }
+}
+
+function getByPath(obj, path) {
+    if (!path) return obj;
+    let p = String(path).trim();
+    // Accepts simple JSONPath notation: $.a.b, a.b, a[0].b, a["x"].b
+    p = p.replace(/^\$\.?/, '');
+    p = p.replace(/\[(\d+)\]/g, '.$1')
+         .replace(/\["([^"]+)"\]/g, '.$1')
+         .replace(/\['([^']+)'\]/g, '.$1');
+    return p.split('.').filter((part) => part !== '').reduce((acc, part) => (acc === null || acc === undefined) ? undefined : acc[part], obj);
+}
+
+function buildAuthConfig(property, security) {
+    property = property || {};
+    security = security || {};
+    return {
+        mode: property.authMode || 'none',
+        // secrets, from the device security storage
+        token: security.token,
+        user: security.uid,
+        pass: security.pwd,
+        apiKey: security.apiKey,
+        headerName: property.authHeader,
+        queryName: property.authQuery,
+        // login
+        loginUrl: property.loginUrl,
+        loginMethod: property.loginMethod || 'POST',
+        loginBody: property.loginBody,
+        loginHeaders: property.loginHeaders,
+        tokenFrom: property.tokenFrom || 'json',
+        tokenPath: property.tokenPath,
+        cookieName: property.cookieName,
+        tokenInject: property.tokenInject || 'headerBearer',
+        tokenHeader: property.tokenHeader,
+        tokenQuery: property.tokenQuery,
+        tokenBodyKey: property.tokenBodyKey || 'authToken',
+        refreshMinutes: Number(property.tokenRefreshMinutes || 0),
+    };
+}
+
+/**
+ * Replace {token}/{username}/{password}. 'token' is the token in use (issued by the
+ * login, or typed in the device dialog) and falls back to the stored security.
+ */
+function fillPlaceholders(value, property, security, token) {
+    const auth = buildAuthConfig(property, security);
+    const map = {
+        '{token}': token || auth.token || '',
+        '{username}': auth.user || '',
+        '{password}': auth.pass || '',
+    };
+    if (typeof value === 'string') {
+        let out = value;
+        for (const k in map) {
+            out = out.split(k).join(map[k]);
+        }
+        return out;
+    }
+    if (Array.isArray(value)) return value.map((v) => fillPlaceholders(v, property, security, token));
+    if (value && typeof value === 'object') {
+        const out = {};
+        for (const k in value) out[k] = fillPlaceholders(value[k], property, security, token);
+        return out;
+    }
+    return value;
+}
+
+function addAuthHeaders(headers, auth, token, cookie) {
+    if (auth.mode === 'bearer' && auth.token) {
+        headers['Authorization'] = `Bearer ${auth.token}`;
+    } else if (auth.mode === 'basic' && (auth.user || auth.pass)) {
+        const encoded = Buffer.from(`${auth.user || ''}:${auth.pass || ''}`).toString('base64');
+        headers['Authorization'] = `Basic ${encoded}`;
+    } else if (auth.mode === 'apiKey' && auth.headerName && auth.apiKey) {
+        headers[auth.headerName] = auth.apiKey;
+    } else if (auth.mode === 'login' && token) {
+        if (auth.tokenInject === 'headerBearer') {
+            headers['Authorization'] = `Bearer ${token}`;
+        } else if (auth.tokenInject === 'header') {
+            headers[auth.tokenHeader || 'X-Token'] = token;
+        }
+    }
+    if (auth.mode === 'login' && cookie) {
+        headers['Cookie'] = cookie;
+    }
+    return headers;
+}
+
+function addAuthParams(params, auth, token) {
+    if (auth.mode === 'apiKey' && auth.queryName && auth.apiKey) {
+        params[auth.queryName] = auth.apiKey;
+    } else if (auth.mode === 'login' && auth.tokenInject === 'query' && token) {
+        params[auth.tokenQuery || 'token'] = token;
+    }
+    return params;
+}
+
+function addAuthBody(body, auth, token) {
+    if (auth.mode === 'login' && auth.tokenInject === 'body' && token) {
+        body[auth.tokenBodyKey || 'authToken'] = token;
+    }
+    return body;
+}
+
+function axiosConfigFor(property, extra) {
+    property = property || {};
+    const cfg = Object.assign({ timeout: Number(property.timeout) || 5000 }, extra);
+    if (property.verifyTls === false || property.verifyTls === 'false') {
+        cfg.httpsAgent = new (require('https').Agent)({ rejectUnauthorized: false });
+    }
+    return cfg;
+}
+
+function resolveUrlFor(property, path) {
+    const p = String(path || '');
+    if (/^https?:\/\//i.test(p)) return p;
+    const base = String((property && (property.address || property.baseUrl)) || '').replace(/\/$/, '');
+    return base + (p.startsWith('/') ? p : '/' + p);
+}
+
+/**
+ * Login request of the 'login' auth mode: resolves { token, cookie }.
+ * Used by the driver (connect/renew) and by the single test request.
+ */
+async function fetchToken(property, security, token) {
+    const auth = buildAuthConfig(property, security);
+    const url = resolveUrlFor(property, auth.loginUrl || '/auth');
+    const headers = Object.assign({ 'Content-Type': 'application/json' }, fillPlaceholders(parseJson(auth.loginHeaders), property, security, token));
+    const body = fillPlaceholders(auth.loginBody || '{"username":"{username}","password":"{password}"}', property, security, token);
+    const res = await axios.request(axiosConfigFor(property, {
+        method: String(auth.loginMethod || 'POST').toUpperCase(),
+        url,
+        headers,
+        data: body,
+    }));
+    let newToken = null;
+    let cookie = null;
+    if (auth.tokenFrom === 'cookie') {
+        const setCookie = res.headers && res.headers['set-cookie'];
+        const list = Array.isArray(setCookie) ? setCookie : (setCookie ? [setCookie] : []);
+        const name = auth.cookieName || 'authToken';
+        const found = list.find((c) => String(c).startsWith(name + '='));
+        if (found) {
+            cookie = String(found).split(';')[0];
+            newToken = cookie.split('=')[1];
+        }
+    } else if (auth.tokenFrom === 'header') {
+        newToken = res.headers ? res.headers[(auth.tokenHeader || 'authorization')] : null;
+    } else if (auth.tokenFrom === 'text') {
+        newToken = typeof res.data === 'string' ? res.data.trim() : null;
+    } else {
+        newToken = auth.tokenPath ? getByPath(res.data, auth.tokenPath) : (res.data && (res.data.access_token || res.data.token || res.data.authToken || res.data.accessToken));
+    }
+    return { token: newToken, cookie };
+}
+
 function HTTPclient(_data, _logger, _events, _runtime) {
     var runtime = _runtime;
     var data = _data;
@@ -51,40 +216,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     var tokenFetchedAt = 0;
 
     // ---- helpers ----------------------------------------------------------
-    function parseJson(value) {
-        if (!value) return {};
-        if (typeof value === 'object') return value;
-        try { return JSON.parse(value); } catch (_e) { return {}; }
-    }
-
     function baseUrl() {
         return (data.property && (data.property.address || data.property.baseUrl)) || '';
     }
 
     function authConfig(property) {
-        return {
-            mode: property.authMode || 'none',
-            // secrets, from the device security storage
-            token: security.token,
-            user: security.uid,
-            pass: security.pwd,
-            apiKey: security.apiKey,
-            headerName: property.authHeader,
-            queryName: property.authQuery,
-            // login
-            loginUrl: property.loginUrl,
-            loginMethod: property.loginMethod || 'POST',
-            loginBody: property.loginBody,
-            loginHeaders: property.loginHeaders,
-            tokenFrom: property.tokenFrom || 'json',
-            tokenPath: property.tokenPath,
-            cookieName: property.cookieName,
-            tokenInject: property.tokenInject || 'headerBearer',
-            tokenHeader: property.tokenHeader,
-            tokenQuery: property.tokenQuery,
-            tokenBodyKey: property.tokenBodyKey || 'authToken',
-            refreshMinutes: Number(property.tokenRefreshMinutes || 0),
-        };
+        return buildAuthConfig(property, security);
     }
 
     /**
@@ -106,49 +243,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     function applyPlaceholders(value) {
-        const auth = authConfig(data.property || {});
-        const map = {
-            '{token}': currentToken || auth.token || '',
-            '{username}': auth.user || '',
-            '{password}': auth.pass || '',
-        };
-        if (typeof value === 'string') {
-            let out = value;
-            for (const k in map) {
-                out = out.split(k).join(map[k]);
-            }
-            return out;
-        }
-        if (Array.isArray(value)) return value.map(applyPlaceholders);
-        if (value && typeof value === 'object') {
-            const out = {};
-            for (const k in value) out[k] = applyPlaceholders(value[k]);
-            return out;
-        }
-        return value;
+        return fillPlaceholders(value, data.property || {}, security, currentToken);
     }
 
     function authHeaders(property) {
         const auth = authConfig(property);
-        const headers = {};
-        if (auth.mode === 'bearer' && auth.token) {
-            headers['Authorization'] = `Bearer ${auth.token}`;
-        } else if (auth.mode === 'basic' && (auth.user || auth.pass)) {
-            const token = Buffer.from(`${auth.user || ''}:${auth.pass || ''}`).toString('base64');
-            headers['Authorization'] = `Basic ${token}`;
-        } else if (auth.mode === 'apiKey' && auth.headerName && auth.apiKey) {
-            headers[auth.headerName] = auth.apiKey;
-        } else if (auth.mode === 'login' && currentToken) {
-            if (auth.tokenInject === 'headerBearer') {
-                headers['Authorization'] = `Bearer ${currentToken}`;
-            } else if (auth.tokenInject === 'header') {
-                headers[auth.tokenHeader || 'X-Token'] = currentToken;
-            }
-        }
-        if (auth.mode === 'login' && currentCookie) {
-            headers['Cookie'] = currentCookie;
-        }
-        return headers;
+        return addAuthHeaders({}, auth, currentToken, currentCookie);
     }
 
     function buildHeaders(tag) {
@@ -187,21 +287,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     function resolveUrl(path) {
-        const p = String(path || '');
-        if (/^https?:\/\//i.test(p)) return p;
-        const base = baseUrl().replace(/\/$/, '');
-        return base + (p.startsWith('/') ? p : '/' + p);
-    }
-
-    function getByPath(obj, path) {
-        if (!path) return obj;
-        let p = String(path).trim();
-        // Accepts simple JSONPath notation: $.a.b, a.b, a[0].b, a["x"].b
-        p = p.replace(/^\$\.?/, '');
-        p = p.replace(/\[(\d+)\]/g, '.$1')
-             .replace(/\["([^"]+)"\]/g, '.$1')
-             .replace(/\['([^']+)'\]/g, '.$1');
-        return p.split('.').filter((part) => part !== '').reduce((acc, part) => (acc === null || acc === undefined) ? undefined : acc[part], obj);
+        return resolveUrlFor(data.property || {}, path);
     }
 
     function extractValue(body, tag) {
@@ -211,12 +297,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     function axiosConfig(extra) {
-        const property = data.property || {};
-        const cfg = Object.assign({ timeout: Number(property.timeout) || 5000 }, extra);
-        if (property.verifyTls === false || property.verifyTls === 'false') {
-            cfg.httpsAgent = new (require('https').Agent)({ rejectUnauthorized: false });
-        }
-        return cfg;
+        return axiosConfigFor(data.property || {}, extra);
     }
 
     // ---- login / dynamic token ----------------------------------------------
@@ -230,34 +311,10 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         const auth = authConfig(data.property || {});
         if (auth.mode !== 'login') return;
         if (!force && !tokenExpired(auth)) return;
-        const url = resolveUrl(auth.loginUrl || '/auth');
-        const headers = Object.assign({ 'Content-Type': 'application/json' }, applyPlaceholders(parseJson(auth.loginHeaders)));
-        let body = auth.loginBody || '{"username":"{username}","password":"{password}"}';
-        body = applyPlaceholders(body);
         try {
-            const res = await axios.request(axiosConfig({
-                method: String(auth.loginMethod || 'POST').toUpperCase(),
-                url,
-                headers,
-                data: body,
-            }));
-            // extract the token
-            if (auth.tokenFrom === 'cookie') {
-                const setCookie = res.headers && res.headers['set-cookie'];
-                const list = Array.isArray(setCookie) ? setCookie : (setCookie ? [setCookie] : []);
-                const name = auth.cookieName || 'authToken';
-                const found = list.find((c) => String(c).startsWith(name + '='));
-                if (found) {
-                    currentCookie = String(found).split(';')[0];
-                    currentToken = currentCookie.split('=')[1];
-                }
-            } else if (auth.tokenFrom === 'header') {
-                currentToken = res.headers ? res.headers[(auth.tokenHeader || 'authorization')] : null;
-            } else if (auth.tokenFrom === 'text') {
-                currentToken = typeof res.data === 'string' ? res.data.trim() : null;
-            } else {
-                currentToken = auth.tokenPath ? getByPath(res.data, auth.tokenPath) : (res.data && (res.data.access_token || res.data.token || res.data.authToken || res.data.accessToken));
-            }
+            const result = await fetchToken(data.property || {}, security, currentToken);
+            currentToken = result.token;
+            currentCookie = result.cookie;
             tokenFetchedAt = Date.now();
             logger.info(`'${data.name}' [iothttp] login ok (${auth.tokenFrom}${auth.tokenPath ? ':' + auth.tokenPath : ''})`, true);
         } catch (err) {
@@ -351,6 +408,10 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             }
             const entry = { group, stream };
             streams.push(entry);
+            // An open SSE connection is a live connection: clear a previous error without
+            // waiting for the next data event (a generic SSE endpoint may not replay).
+            connected = true;
+            if (lastStatus !== 'connect-ok') _emitStatus('connect-ok');
             let closed = false;
             // 'error' and 'end' may both arrive: close and reconnect only once
             const onClosed = () => {
@@ -693,46 +754,35 @@ module.exports = {
     },
     // Run a single read (used by the "Test read" button in the UI).
     // Credentials come from the device security storage: { uid, pwd, token, apiKey }.
+    // The same helpers of the driver are used, so the test does the login and fills
+    // the placeholders exactly as the runtime does.
     testRequest: async function ({ property = {}, tag = {}, security = {} } = {}) {
+        property = property || {};
+        tag = tag || {};
         security = security || {};
-        const parseJson = (v) => {
-            if (!v) return {};
-            if (typeof v === 'object') return v;
-            try { return JSON.parse(v); } catch (_e) { return {}; }
-        };
-        const getByPath = (obj, path) => {
-            if (!path) return obj;
-            let p = String(path).trim().replace(/^\$\.?/, '');
-            p = p.replace(/\[(\d+)\]/g, '.$1').replace(/\["([^"]+)"\]/g, '.$1').replace(/\['([^']+)'\]/g, '.$1');
-            return p.split('.').filter((s) => s !== '').reduce((acc, part) => (acc === null || acc === undefined) ? undefined : acc[part], obj);
-        };
         try {
-            const base = String(property.address || property.baseUrl || '').replace(/\/$/, '');
-            const path = String(tag.address || '');
-            const url = /^https?:\/\//i.test(path) ? path : base + (path.startsWith('/') ? path : '/' + path);
-            const headers = Object.assign({}, parseJson(property.headers));
-            const params = Object.assign({}, parseJson(property.query));
-            const mode = property.authMode || 'none';
-            if (mode === 'bearer' && security.token) {
-                headers['Authorization'] = `Bearer ${security.token}`;
-            } else if (mode === 'basic' && (security.uid || security.pwd)) {
-                headers['Authorization'] = 'Basic ' + Buffer.from(`${security.uid || ''}:${security.pwd || ''}`).toString('base64');
-            } else if (mode === 'apiKey' && security.apiKey) {
-                if (property.authHeader) headers[property.authHeader] = security.apiKey;
-                if (property.authQuery) params[property.authQuery] = security.apiKey;
-            }
+            const auth = buildAuthConfig(property, security);
             const method = String(tag.readMethod || property.method || 'GET').toUpperCase();
-            const cfg = { method, url, headers, params, timeout: Number(property.timeout) || 5000 };
-            const body = parseJson(property.readBody);
-            if (!['GET', 'HEAD'].includes(method) && Object.keys(body).length > 0) cfg.data = body;
-            if (property.verifyTls === false || property.verifyTls === 'false') {
-                cfg.httpsAgent = new (require('https').Agent)({ rejectUnauthorized: false });
+            let token = null;
+            let cookie = null;
+            if (auth.mode === 'login') {
+                const login = await fetchToken(property, security, null);
+                token = login.token;
+                cookie = login.cookie;
+                if (!token && !cookie) {
+                    return { ok: false, status: null, error: 'login did not return a token', data: null };
+                }
             }
+            const headers = addAuthHeaders(fillPlaceholders(parseJson(property.headers), property, security, token), auth, token, cookie);
+            const params = addAuthParams(fillPlaceholders(parseJson(property.query), property, security, token), auth, token);
+            const cfg = axiosConfigFor(property, { method, url: resolveUrlFor(property, tag.address), headers, params });
+            const body = addAuthBody(fillPlaceholders(parseJson(property.readBody), property, security, token), auth, token);
+            if (!['GET', 'HEAD'].includes(method) && Object.keys(body).length > 0) cfg.data = body;
             const res = await axios.request(cfg);
             const value = tag.memaddress ? getByPath(res.data, tag.memaddress) : res.data;
             return { ok: true, status: res.status, value, data: res.data };
         } catch (err) {
-            return { ok: false, status: err && err.response ? err.response.status : null, error: err.message, data: err && err.response ? err.response.data : null };
+            return { ok: false, status: err && err.response ? err.response.status : null, error: err && err.message, data: err && err.response ? err.response.data : null };
         }
     }
 };

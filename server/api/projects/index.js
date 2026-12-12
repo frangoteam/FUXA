@@ -320,7 +320,7 @@ module.exports = {
                 const result = await iothttp.testRequest({ property, tag, security });
                 res.json(result);
             } catch (err) {
-                res.status(500).json({ ok: false, error: err.message });
+                res.status(500).json({ ok: false, error: (err && err.message) || 'unexpected_error' });
             }
         });
 
@@ -382,11 +382,19 @@ function _sanitizeProjectForViewer(project, permission) {
                 if (device.property) delete device.property[key];
             }
             for (const tag of Object.values(device.tags || {})) {
-                const write = tag && tag.options && tag.options.write;
+                // tag.options is usually an object, but the driver also accepts a JSON
+                // string: parse it, otherwise the credentials inside would not be removed.
+                let options = tag && tag.options;
+                const wasString = typeof options === 'string';
+                if (wasString) {
+                    try { options = JSON.parse(options); } catch (_e) { options = null; }
+                }
+                const write = options && options.write;
                 if (write) {
                     delete write.headers;
                     delete write.query;
                     delete write.template;
+                    if (wasString) tag.options = JSON.stringify(options);
                 }
             }
         }

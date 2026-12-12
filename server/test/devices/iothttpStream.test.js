@@ -256,6 +256,30 @@ describe('IoTHTTP driver SSE streams', () => {
         assert.equal(streams.length, 1);
     });
 
+    it('emits connect-ok when the stream opens again after an error', async () => {
+        let calls = 0;
+        axiosMock.request = async (config) => {
+            requests.push(config);
+            calls++;
+            if (calls === 1) {
+                throw new Error('connect ECONNREFUSED 127.0.0.1:9');
+            }
+            const stream = new FakeStream();
+            streams.push(stream);
+            return { status: 200, data: stream };
+        };
+        const { comm } = await createConnected();
+        await comm.polling();
+        await clock.tickAsync(0);
+        assert.deepEqual(statuses, ['connect-ok', 'connect-error']);
+
+        await clock.tickAsync(3000);
+        await clock.tickAsync(0);
+        // the open stream is a live connection: no need to wait for a data event
+        assert.deepEqual(statuses, ['connect-ok', 'connect-error', 'connect-ok']);
+        assert.equal(comm.getStatus(), 'connect-ok');
+    });
+
     it('parses events with CRLF line endings split across chunks', async () => {
         const { comm } = await createConnected();
         await comm.polling();
