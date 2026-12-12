@@ -4,6 +4,7 @@ export class Languages {
 }
 
 export const APP_LANGUAGES = [
+    { text: 'dlg.app-language-ar', value: 'ar' },
     { text: 'dlg.app-language-de', value: 'de' },
     { text: 'dlg.app-language-en', value: 'en' },
     { text: 'dlg.app-language-es', value: 'es' },
