@@ -34,6 +34,7 @@ function createRuntime(getNodeValues) {
         path,
         jsonwebtoken: { verify: token => ({ id: token, groups: 1 }) },
         './localization': { init() {} },
+        './devices/tag-permission': require('../../runtime/devices/tag-permission'),
         './storage/daqstorage': {
             init() {},
             getNodeValues(...args) {

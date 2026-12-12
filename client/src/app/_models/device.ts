@@ -33,6 +33,12 @@ export class Device {
     tags: DictionaryTag;
     /** Generic EtherNet/IP I/O modules */
     modules?: { [id: string]: EthernetIPModule };
+    /** Groups permission of the device: bits 0-7 write, bits 8-15 read (void = full for everyone) */
+    permission?: number;
+    /** Roles permission of the device: show = read, enabled = write (void = full for everyone) */
+    permissionRoles?: TagPermissionRoles;
+    /** True: the device permission is inherited by all its tags too, otherwise only for the device operations (enable, property) */
+    permissionTags?: boolean;
 
     constructor(_id: string) {
         this.id = _id;
@@ -55,6 +61,11 @@ export class Device {
 
 interface DictionaryTag {
     [id: string]: Tag;
+}
+
+export interface TagPermissionRoles {
+    show: string[];
+    enabled: string[];
 }
 
 export class Tag {
@@ -110,6 +121,10 @@ export class Tag {
 
     /** Generic EtherNet/IP tag configuration */
     enipOptions?: EnipTagOptions;
+    /** Groups permission bitmask: bits 0-7 write, bits 8-15 read (void = full for everyone) */
+    permission?: number;
+    /** Roles permission: show = read, enabled = write (void = full for everyone) */
+    permissionRoles?: TagPermissionRoles;
 
 
     constructor(_id: string) {
