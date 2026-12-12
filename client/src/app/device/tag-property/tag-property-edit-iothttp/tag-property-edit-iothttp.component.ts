@@ -41,6 +41,8 @@ export class TagPropertyEditIothttpComponent implements OnInit {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'x-access-token': token },
                 body: JSON.stringify({
+                    // the server reads the credentials from the device security storage
+                    deviceId: this.data.device.id,
                     property: this.data.device.property,
                     tag: { address: this.tagAddress, memaddress: this.memaddress, readMethod: this.readMethod },
                 }),
@@ -75,19 +77,22 @@ export class TagPropertyEditIothttpComponent implements OnInit {
         this.memaddress = tag.memaddress || '';
         this.tagDescription = tag.description || '';
         const opt = this.parseOptions(tag.options);
-        if (opt.readMethod) {
-            this.readMethod = String(opt.readMethod).toUpperCase();
-            // Keep legacy per-tag methods visible when editing existing projects,
-            // but don't offer them when creating a new tag.
-            if (!this.readMethods.includes(this.readMethod)) {
-                this.readMethods = [this.readMethod, ...this.readMethods];
-            }
+        // The tag's own method, otherwise the device read method (the default for a new
+        // tag and the method the runtime uses for a tag saved without one), otherwise GET.
+        this.readMethod = String(opt.readMethod || this.data.device?.property?.method || 'GET').toUpperCase();
+        // Keep legacy methods (PUT/PATCH/DELETE) visible when editing existing projects,
+        // but don't offer them when creating a new tag.
+        if (!this.readMethods.includes(this.readMethod)) {
+            this.readMethods = [this.readMethod, ...this.readMethods];
         }
         const deviceHeaders = this.parseOptions(this.data.device?.property?.headers);
         this.writeContentType = deviceHeaders['Content-Type'] || deviceHeaders['content-type'] || 'application/json';
         const write = opt.write || {};
         if (write.method) {
-            this.writeMethod = String(write.method).toUpperCase();
+            // HTTP methods are upper case, but 'none' is lower case in the select options
+            // (a tag saved with 'NONE' must also show as read-only).
+            const method = String(write.method).toUpperCase();
+            this.writeMethod = method === 'NONE' ? 'none' : method;
             this.writePath = write.path || '';
             this.writeKey = write.key || '';
             this.writeMode = write.mode || 'json-key';
@@ -104,9 +109,9 @@ export class TagPropertyEditIothttpComponent implements OnInit {
 
     onOkClick() {
         const options: any = {};
-        if (this.readMethod && this.readMethod !== 'GET') {
-            options.readMethod = this.readMethod;
-        }
+        // Always saved, GET included: a later change of the device read method must not
+        // change how the existing tags read.
+        options.readMethod = this.readMethod || 'GET';
         if (this.writeMethod) {
             // Persist 'none' too: it means the tag is read-only and the driver must
             // not send a write request (the default in this dialog is 'none').

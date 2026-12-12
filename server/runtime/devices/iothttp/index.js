@@ -9,10 +9,12 @@
  * Config (device.property):
  *   address/baseUrl, timeout, verifyTls, method, headers, query, readBody
  *   authMode: 'none'|'bearer'|'basic'|'apiKey'|'login'
- *   -- static: authToken, authUser, authPass, authHeader, authQuery, authKey
+ *   -- apiKey: authHeader, authQuery
  *   -- login:  loginUrl, loginMethod, loginBody, loginHeaders, tokenFrom,
  *              tokenPath, cookieName, tokenInject, tokenHeader, tokenQuery,
  *              tokenBodyKey, tokenRefreshMinutes
+ * Credentials are not in the project: they are in the device security storage
+ * (devicesSecurity), like the other drivers: { uid, pwd, token, apiKey }.
  * Placeholders accepted in readBody/headers/query/write.template:
  *   {token} {username} {password}
  */
@@ -20,6 +22,171 @@
 const axios = require('axios');
 const utils = require('../../utils');
 const deviceUtils = require('../device-utils');
+
+// ---- shared helpers --------------------------------------------------------
+// The driver instance and the single "test read" request must behave the same:
+// same auth, same placeholders. Keeping the rules in one place avoids the test
+// request silently diverging from the runtime.
+function parseJson(value) {
+    if (!value) return {};
+    if (typeof value === 'object') return value;
+    try { return JSON.parse(value); } catch (_e) { return {}; }
+}
+
+function getByPath(obj, path) {
+    if (!path) return obj;
+    let p = String(path).trim();
+    // Accepts simple JSONPath notation: $.a.b, a.b, a[0].b, a["x"].b
+    p = p.replace(/^\$\.?/, '');
+    p = p.replace(/\[(\d+)\]/g, '.$1')
+         .replace(/\["([^"]+)"\]/g, '.$1')
+         .replace(/\['([^']+)'\]/g, '.$1');
+    return p.split('.').filter((part) => part !== '').reduce((acc, part) => (acc === null || acc === undefined) ? undefined : acc[part], obj);
+}
+
+function buildAuthConfig(property, security) {
+    property = property || {};
+    security = security || {};
+    return {
+        mode: property.authMode || 'none',
+        // secrets, from the device security storage
+        token: security.token,
+        user: security.uid,
+        pass: security.pwd,
+        apiKey: security.apiKey,
+        headerName: property.authHeader,
+        queryName: property.authQuery,
+        // login
+        loginUrl: property.loginUrl,
+        loginMethod: property.loginMethod || 'POST',
+        loginBody: property.loginBody,
+        loginHeaders: property.loginHeaders,
+        tokenFrom: property.tokenFrom || 'json',
+        tokenPath: property.tokenPath,
+        cookieName: property.cookieName,
+        tokenInject: property.tokenInject || 'headerBearer',
+        tokenHeader: property.tokenHeader,
+        tokenQuery: property.tokenQuery,
+        tokenBodyKey: property.tokenBodyKey || 'authToken',
+        refreshMinutes: Number(property.tokenRefreshMinutes || 0),
+    };
+}
+
+/**
+ * Replace {token}/{username}/{password}. 'token' is the token in use (issued by the
+ * login, or typed in the device dialog) and falls back to the stored security.
+ */
+function fillPlaceholders(value, property, security, token) {
+    const auth = buildAuthConfig(property, security);
+    const map = {
+        '{token}': token || auth.token || '',
+        '{username}': auth.user || '',
+        '{password}': auth.pass || '',
+    };
+    if (typeof value === 'string') {
+        let out = value;
+        for (const k in map) {
+            out = out.split(k).join(map[k]);
+        }
+        return out;
+    }
+    if (Array.isArray(value)) return value.map((v) => fillPlaceholders(v, property, security, token));
+    if (value && typeof value === 'object') {
+        const out = {};
+        for (const k in value) out[k] = fillPlaceholders(value[k], property, security, token);
+        return out;
+    }
+    return value;
+}
+
+function addAuthHeaders(headers, auth, token, cookie) {
+    if (auth.mode === 'bearer' && auth.token) {
+        headers['Authorization'] = `Bearer ${auth.token}`;
+    } else if (auth.mode === 'basic' && (auth.user || auth.pass)) {
+        const encoded = Buffer.from(`${auth.user || ''}:${auth.pass || ''}`).toString('base64');
+        headers['Authorization'] = `Basic ${encoded}`;
+    } else if (auth.mode === 'apiKey' && auth.headerName && auth.apiKey) {
+        headers[auth.headerName] = auth.apiKey;
+    } else if (auth.mode === 'login' && token) {
+        if (auth.tokenInject === 'headerBearer') {
+            headers['Authorization'] = `Bearer ${token}`;
+        } else if (auth.tokenInject === 'header') {
+            headers[auth.tokenHeader || 'X-Token'] = token;
+        }
+    }
+    if (auth.mode === 'login' && cookie) {
+        headers['Cookie'] = cookie;
+    }
+    return headers;
+}
+
+function addAuthParams(params, auth, token) {
+    if (auth.mode === 'apiKey' && auth.queryName && auth.apiKey) {
+        params[auth.queryName] = auth.apiKey;
+    } else if (auth.mode === 'login' && auth.tokenInject === 'query' && token) {
+        params[auth.tokenQuery || 'token'] = token;
+    }
+    return params;
+}
+
+function addAuthBody(body, auth, token) {
+    if (auth.mode === 'login' && auth.tokenInject === 'body' && token) {
+        body[auth.tokenBodyKey || 'authToken'] = token;
+    }
+    return body;
+}
+
+function axiosConfigFor(property, extra) {
+    property = property || {};
+    const cfg = Object.assign({ timeout: Number(property.timeout) || 5000 }, extra);
+    if (property.verifyTls === false || property.verifyTls === 'false') {
+        cfg.httpsAgent = new (require('https').Agent)({ rejectUnauthorized: false });
+    }
+    return cfg;
+}
+
+function resolveUrlFor(property, path) {
+    const p = String(path || '');
+    if (/^https?:\/\//i.test(p)) return p;
+    const base = String((property && (property.address || property.baseUrl)) || '').replace(/\/$/, '');
+    return base + (p.startsWith('/') ? p : '/' + p);
+}
+
+/**
+ * Login request of the 'login' auth mode: resolves { token, cookie }.
+ * Used by the driver (connect/renew) and by the single test request.
+ */
+async function fetchToken(property, security, token) {
+    const auth = buildAuthConfig(property, security);
+    const url = resolveUrlFor(property, auth.loginUrl || '/auth');
+    const headers = Object.assign({ 'Content-Type': 'application/json' }, fillPlaceholders(parseJson(auth.loginHeaders), property, security, token));
+    const body = fillPlaceholders(auth.loginBody || '{"username":"{username}","password":"{password}"}', property, security, token);
+    const res = await axios.request(axiosConfigFor(property, {
+        method: String(auth.loginMethod || 'POST').toUpperCase(),
+        url,
+        headers,
+        data: body,
+    }));
+    let newToken = null;
+    let cookie = null;
+    if (auth.tokenFrom === 'cookie') {
+        const setCookie = res.headers && res.headers['set-cookie'];
+        const list = Array.isArray(setCookie) ? setCookie : (setCookie ? [setCookie] : []);
+        const name = auth.cookieName || 'authToken';
+        const found = list.find((c) => String(c).startsWith(name + '='));
+        if (found) {
+            cookie = String(found).split(';')[0];
+            newToken = cookie.split('=')[1];
+        }
+    } else if (auth.tokenFrom === 'header') {
+        newToken = res.headers ? res.headers[(auth.tokenHeader || 'authorization')] : null;
+    } else if (auth.tokenFrom === 'text') {
+        newToken = typeof res.data === 'string' ? res.data.trim() : null;
+    } else {
+        newToken = auth.tokenPath ? getByPath(res.data, auth.tokenPath) : (res.data && (res.data.access_token || res.data.token || res.data.authToken || res.data.accessToken));
+    }
+    return { token: newToken, cookie };
+}
 
 function HTTPclient(_data, _logger, _events, _runtime) {
     var runtime = _runtime;
@@ -39,6 +206,9 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     var streams = [];          // open SSE streams
     var streamTimers = [];     // reconnect timers
     var stopped = false;
+    var streamGeneration = 0;  // incremented by stopStreams: a stream opened before is dropped
+    var getProperty = null;    // function to ask the stored property (security)
+    var security = {};         // { uid, pwd, token, apiKey }
 
     // Token/cookie obtained in 'login' mode
     var currentToken = null;
@@ -46,86 +216,39 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     var tokenFetchedAt = 0;
 
     // ---- helpers ----------------------------------------------------------
-    function parseJson(value) {
-        if (!value) return {};
-        if (typeof value === 'object') return value;
-        try { return JSON.parse(value); } catch (_e) { return {}; }
-    }
-
     function baseUrl() {
         return (data.property && (data.property.address || data.property.baseUrl)) || '';
     }
 
     function authConfig(property) {
-        const auth = parseJson(property.auth);
-        return {
-            mode: auth.mode || property.authMode || 'none',
-            token: auth.token || property.authToken,
-            user: auth.user || property.authUser,
-            pass: auth.pass || property.authPass,
-            headerName: auth.headerName || property.authHeader,
-            queryName: auth.queryName || property.authQuery,
-            apiKey: auth.apiKey || property.authKey,
-            // login
-            loginUrl: auth.loginUrl || property.loginUrl,
-            loginMethod: auth.loginMethod || property.loginMethod || 'POST',
-            loginBody: auth.loginBody || property.loginBody,
-            loginHeaders: auth.loginHeaders || property.loginHeaders,
-            tokenFrom: auth.tokenFrom || property.tokenFrom || 'json',
-            tokenPath: auth.tokenPath || property.tokenPath,
-            cookieName: auth.cookieName || property.cookieName,
-            tokenInject: auth.tokenInject || property.tokenInject || 'headerBearer',
-            tokenHeader: auth.tokenHeader || property.tokenHeader,
-            tokenQuery: auth.tokenQuery || property.tokenQuery,
-            tokenBodyKey: auth.tokenBodyKey || property.tokenBodyKey || 'authToken',
-            refreshMinutes: Number(auth.refreshMinutes || property.tokenRefreshMinutes || 0),
-        };
+        return buildAuthConfig(property, security);
+    }
+
+    /**
+     * Ask the stored security property: { uid, pwd, token, apiKey }
+     */
+    async function _loadSecurity() {
+        security = {};
+        if (!getProperty) {
+            return;
+        }
+        try {
+            const result = await getProperty({ query: 'security', name: data.id });
+            if (result && result.value && result.value !== 'null') {
+                security = JSON.parse(result.value) || {};
+            }
+        } catch (err) {
+            logger.error(`'${data.name}' [iothttp] security load error: ${err}`);
+        }
     }
 
     function applyPlaceholders(value) {
-        const auth = authConfig(data.property || {});
-        const map = {
-            '{token}': currentToken || auth.token || '',
-            '{username}': auth.user || '',
-            '{password}': auth.pass || '',
-        };
-        if (typeof value === 'string') {
-            let out = value;
-            for (const k in map) {
-                out = out.split(k).join(map[k]);
-            }
-            return out;
-        }
-        if (Array.isArray(value)) return value.map(applyPlaceholders);
-        if (value && typeof value === 'object') {
-            const out = {};
-            for (const k in value) out[k] = applyPlaceholders(value[k]);
-            return out;
-        }
-        return value;
+        return fillPlaceholders(value, data.property || {}, security, currentToken);
     }
 
     function authHeaders(property) {
         const auth = authConfig(property);
-        const headers = {};
-        if (auth.mode === 'bearer' && auth.token) {
-            headers['Authorization'] = `Bearer ${auth.token}`;
-        } else if (auth.mode === 'basic' && (auth.user || auth.pass)) {
-            const token = Buffer.from(`${auth.user || ''}:${auth.pass || ''}`).toString('base64');
-            headers['Authorization'] = `Basic ${token}`;
-        } else if (auth.mode === 'apiKey' && auth.headerName && auth.apiKey) {
-            headers[auth.headerName] = auth.apiKey;
-        } else if (auth.mode === 'login' && currentToken) {
-            if (auth.tokenInject === 'headerBearer') {
-                headers['Authorization'] = `Bearer ${currentToken}`;
-            } else if (auth.tokenInject === 'header') {
-                headers[auth.tokenHeader || 'X-Token'] = currentToken;
-            }
-        }
-        if (auth.mode === 'login' && currentCookie) {
-            headers['Cookie'] = currentCookie;
-        }
-        return headers;
+        return addAuthHeaders({}, auth, currentToken, currentCookie);
     }
 
     function buildHeaders(tag) {
@@ -164,21 +287,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     function resolveUrl(path) {
-        const p = String(path || '');
-        if (/^https?:\/\//i.test(p)) return p;
-        const base = baseUrl().replace(/\/$/, '');
-        return base + (p.startsWith('/') ? p : '/' + p);
-    }
-
-    function getByPath(obj, path) {
-        if (!path) return obj;
-        let p = String(path).trim();
-        // Accepts simple JSONPath notation: $.a.b, a.b, a[0].b, a["x"].b
-        p = p.replace(/^\$\.?/, '');
-        p = p.replace(/\[(\d+)\]/g, '.$1')
-             .replace(/\["([^"]+)"\]/g, '.$1')
-             .replace(/\['([^']+)'\]/g, '.$1');
-        return p.split('.').filter((part) => part !== '').reduce((acc, part) => (acc === null || acc === undefined) ? undefined : acc[part], obj);
+        return resolveUrlFor(data.property || {}, path);
     }
 
     function extractValue(body, tag) {
@@ -188,12 +297,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     function axiosConfig(extra) {
-        const property = data.property || {};
-        const cfg = Object.assign({ timeout: Number(property.timeout) || 5000 }, extra);
-        if (property.verifyTls === false || property.verifyTls === 'false') {
-            cfg.httpsAgent = new (require('https').Agent)({ rejectUnauthorized: false });
-        }
-        return cfg;
+        return axiosConfigFor(data.property || {}, extra);
     }
 
     // ---- login / dynamic token ----------------------------------------------
@@ -207,34 +311,10 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         const auth = authConfig(data.property || {});
         if (auth.mode !== 'login') return;
         if (!force && !tokenExpired(auth)) return;
-        const url = resolveUrl(auth.loginUrl || '/auth');
-        const headers = Object.assign({ 'Content-Type': 'application/json' }, applyPlaceholders(parseJson(auth.loginHeaders)));
-        let body = auth.loginBody || '{"username":"{username}","password":"{password}"}';
-        body = applyPlaceholders(body);
         try {
-            const res = await axios.request(axiosConfig({
-                method: String(auth.loginMethod || 'POST').toUpperCase(),
-                url,
-                headers,
-                data: body,
-            }));
-            // extract the token
-            if (auth.tokenFrom === 'cookie') {
-                const setCookie = res.headers && res.headers['set-cookie'];
-                const list = Array.isArray(setCookie) ? setCookie : (setCookie ? [setCookie] : []);
-                const name = auth.cookieName || 'authToken';
-                const found = list.find((c) => String(c).startsWith(name + '='));
-                if (found) {
-                    currentCookie = String(found).split(';')[0];
-                    currentToken = currentCookie.split('=')[1];
-                }
-            } else if (auth.tokenFrom === 'header') {
-                currentToken = res.headers ? res.headers[(auth.tokenHeader || 'authorization')] : null;
-            } else if (auth.tokenFrom === 'text') {
-                currentToken = typeof res.data === 'string' ? res.data.trim() : null;
-            } else {
-                currentToken = auth.tokenPath ? getByPath(res.data, auth.tokenPath) : (res.data && (res.data.access_token || res.data.token || res.data.authToken || res.data.accessToken));
-            }
+            const result = await fetchToken(data.property || {}, security, currentToken);
+            currentToken = result.token;
+            currentCookie = result.cookie;
             tokenFetchedAt = Date.now();
             logger.info(`'${data.name}' [iothttp] login ok (${auth.tokenFrom}${auth.tokenPath ? ':' + auth.tokenPath : ''})`, true);
         } catch (err) {
@@ -303,7 +383,10 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     async function startGroupStream(group) {
-        if (stopped) return;
+        // one stream per group: already open or opening
+        if (stopped || group.streaming) return;
+        group.streaming = true;
+        const generation = streamGeneration;
         try {
             try { await ensureToken(false); } catch (_e) { /* login falhou, tenta mesmo assim */ }
             const reqMethod = String(group.method || 'GET').toUpperCase();
@@ -318,10 +401,34 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             if (!['GET', 'HEAD'].includes(reqMethod) && Object.keys(readBody).length > 0) cfg.data = readBody;
             const res = await axios.request(cfg);
             const stream = res.data;
-            streams.push({ group, stream });
+            if (generation !== streamGeneration) {
+                // stopped (disconnect or reload) while opening
+                if (typeof stream.destroy === 'function') stream.destroy();
+                return;
+            }
+            const entry = { group, stream };
+            streams.push(entry);
+            // An open SSE connection is a live connection: clear a previous error without
+            // waiting for the next data event (a generic SSE endpoint may not replay).
+            connected = true;
+            if (lastStatus !== 'connect-ok') _emitStatus('connect-ok');
+            let closed = false;
+            // 'error' and 'end' may both arrive: close and reconnect only once
+            const onClosed = () => {
+                if (closed) return;
+                closed = true;
+                streams = streams.filter((s) => s !== entry);
+                if (generation === streamGeneration) scheduleReconnect(group);
+            };
             let buffer = '';
+            let skipLF = false;
             stream.on('data', (chunk) => {
-                buffer += chunk.toString('utf8');
+                // SSE allows CRLF and CR line endings: normalized to LF. A chunk ending
+                // with \r may be split from its \n, which is dropped from the next chunk.
+                let text = chunk.toString('utf8');
+                if (skipLF && text.startsWith('\n')) text = text.slice(1);
+                skipLF = text.endsWith('\r');
+                buffer += text.replace(/\r\n?/g, '\n');
                 let idx;
                 while ((idx = buffer.indexOf('\n\n')) >= 0) {
                     const block = buffer.slice(0, idx);
@@ -330,22 +437,35 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 }
             });
             stream.on('error', (err) => {
+                if (generation !== streamGeneration) return;   // destroyed by stopStreams
                 logger.error(`'${data.name}' [iothttp] stream ${group.path} error: ${err.message}`);
-                _emitStatus('connect-error');
-                scheduleReconnect(group);
+                if (lastStatus !== 'connect-error') _emitStatus('connect-error');
+                onClosed();
             });
-            stream.on('end', () => scheduleReconnect(group));
+            stream.on('end', onClosed);
+            stream.on('close', onClosed);
             logger.info(`'${data.name}' [iothttp] SSE stream open on ${group.path}`, true);
         } catch (err) {
+            if (generation !== streamGeneration) return;
             logger.error(`'${data.name}' [iothttp] stream ${group.path} failed: ${err.message}`);
-            _emitStatus('connect-error');
+            // login mode: a 401 means the token is no longer valid, log in again at the reconnect
+            if (err && err.response && err.response.status === 401 && authConfig(data.property || {}).mode === 'login') {
+                currentToken = null;
+                currentCookie = null;
+            }
+            if (lastStatus !== 'connect-error') _emitStatus('connect-error');
             scheduleReconnect(group);
         }
     }
 
+    // The group stays 'streaming' until the timer: the polling does not reopen it before.
     function scheduleReconnect(group) {
         if (stopped) return;
-        const t = setTimeout(() => startGroupStream(group), 3000);
+        const t = setTimeout(() => {
+            streamTimers = streamTimers.filter((timer) => timer !== t);
+            group.streaming = false;
+            startGroupStream(group);
+        }, 3000);
         streamTimers.push(t);
     }
 
@@ -353,8 +473,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
         for (const group of readGroups) startGroupStream(group);
     }
 
+    // Streams of an older generation (opening, open or waiting a reconnect) are dropped
+    // and never change the groups again.
     function stopStreams() {
         stopped = true;
+        streamGeneration++;
+        for (const group of readGroups) group.streaming = false;
         for (const t of streamTimers) clearTimeout(t);
         streamTimers = [];
         for (const s of streams) {
@@ -365,11 +489,24 @@ function HTTPclient(_data, _logger, _events, _runtime) {
 
     // ---- lifecycle --------------------------------------------------------
     this.connect = function () {
-        return new Promise(function (resolve, reject) {
+        return new Promise(async function (resolve, reject) {
             stopped = false;
+            // credentials may have changed: reload them and log in again
+            await _loadSecurity();
+            currentToken = null;
+            currentCookie = null;
+            tokenFetchedAt = 0;
             if (baseUrl() || (data.property && data.property.getTags)) {
                 connected = true;
-                _emitStatus('connect-ok');
+                // Reference for the read timeout: without a successful read for three
+                // polling periods the device goes in error (also when the endpoint has
+                // never answered) and the device manager reconnects it.
+                lastTimestampRequest = new Date().getTime();
+                // After an error, a reconnect keeps the error until a read succeeds
+                // (no ok/error flicker at every reconnect attempt).
+                if (lastStatus !== 'connect-error') {
+                    _emitStatus('connect-ok');
+                }
                 resolve();
             } else {
                 connected = false;
@@ -391,6 +528,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     }
 
     this.isConnected = function () { return connected; }
+    this.bindGetProperty = function (fnc) { getProperty = fnc; }
     this.bindAddDaq = function (fnc) { this.addDaq = fnc; }
     this.addDaq = null;
     this.lastReadTimestamp = () => lastTimestampValue;
@@ -412,12 +550,11 @@ function HTTPclient(_data, _logger, _events, _runtime) {
             readGroups = Object.values(groups);
             groupSnapshots = {};
             logger.info(`'${data.name}' [iothttp] data loaded (${Object.keys(data.tags).length} tags, ${readGroups.length} endpoints)`, true);
-            // In streaming mode, (re)open the SSE streams.
-            if (isStreamMode()) {
-                stopStreams();
-                stopped = false;
-                startStreams();
-            }
+            // Close the streams of the previous configuration (also when the stream mode
+            // was switched off): the polling opens the new ones once connected, with the
+            // credentials loaded by connect().
+            stopStreams();
+            stopped = false;
         } catch (err) {
             logger.error(`'${data.name}' [iothttp] load error! ${err}`);
         }
@@ -499,7 +636,14 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     this.polling = async function () {
         // Streaming mode (SSE): no HTTP polling, just keep the streams alive.
         if (isStreamMode()) {
-            if (streams.length === 0 && !stopped) startStreams();
+            // opens only the missing streams (one per group)
+            if (!stopped) startStreams();
+            // An open stream is a live connection also without events (values that
+            // rarely change): keep the read timestamp alive, as the MQTT driver does,
+            // so the device is not reported as stale.
+            if (readGroups.length > 0 && streams.length === readGroups.length) {
+                lastTimestampValue = new Date().getTime();
+            }
             return;
         }
         if (!_checkWorking(true)) {
@@ -536,9 +680,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 _emitValues(varsValue);
                 if (lastStatus !== 'connect-ok') _emitStatus('connect-ok');
                 connected = true;
-            } else if (lastTimestampRequest && (lastTimestampRequest + (data.polling * 3)) < new Date().getTime()) {
+            } else if (readGroups.length === 0) {
+                // no tags: nothing to read, nothing failed
+                lastTimestampRequest = new Date().getTime();
+            } else if ((lastTimestampRequest + (Number(data.polling) || 1000) * 3) < new Date().getTime()) {
                 connected = false;
-                _emitStatus('connect-error');
+                if (lastStatus !== 'connect-error') _emitStatus('connect-error');
             }
             _checkWorking(false);
         } catch (reason) {
@@ -606,45 +753,36 @@ module.exports = {
         return new HTTPclient(data, logger, events, runtime);
     },
     // Run a single read (used by the "Test read" button in the UI).
-    testRequest: async function ({ property = {}, tag = {} } = {}) {
-        const parseJson = (v) => {
-            if (!v) return {};
-            if (typeof v === 'object') return v;
-            try { return JSON.parse(v); } catch (_e) { return {}; }
-        };
-        const getByPath = (obj, path) => {
-            if (!path) return obj;
-            let p = String(path).trim().replace(/^\$\.?/, '');
-            p = p.replace(/\[(\d+)\]/g, '.$1').replace(/\["([^"]+)"\]/g, '.$1').replace(/\['([^']+)'\]/g, '.$1');
-            return p.split('.').filter((s) => s !== '').reduce((acc, part) => (acc === null || acc === undefined) ? undefined : acc[part], obj);
-        };
+    // Credentials come from the device security storage: { uid, pwd, token, apiKey }.
+    // The same helpers of the driver are used, so the test does the login and fills
+    // the placeholders exactly as the runtime does.
+    testRequest: async function ({ property = {}, tag = {}, security = {} } = {}) {
+        property = property || {};
+        tag = tag || {};
+        security = security || {};
         try {
-            const base = String(property.address || property.baseUrl || '').replace(/\/$/, '');
-            const path = String(tag.address || '');
-            const url = /^https?:\/\//i.test(path) ? path : base + (path.startsWith('/') ? path : '/' + path);
-            const headers = Object.assign({}, parseJson(property.headers));
-            const params = Object.assign({}, parseJson(property.query));
-            const mode = property.authMode || 'none';
-            if (mode === 'bearer' && property.authToken) {
-                headers['Authorization'] = `Bearer ${property.authToken}`;
-            } else if (mode === 'basic' && (property.authUser || property.authPass)) {
-                headers['Authorization'] = 'Basic ' + Buffer.from(`${property.authUser || ''}:${property.authPass || ''}`).toString('base64');
-            } else if (mode === 'apiKey' && property.authKey) {
-                if (property.authHeader) headers[property.authHeader] = property.authKey;
-                if (property.authQuery) params[property.authQuery] = property.authKey;
-            }
+            const auth = buildAuthConfig(property, security);
             const method = String(tag.readMethod || property.method || 'GET').toUpperCase();
-            const cfg = { method, url, headers, params, timeout: Number(property.timeout) || 5000 };
-            const body = parseJson(property.readBody);
-            if (!['GET', 'HEAD'].includes(method) && Object.keys(body).length > 0) cfg.data = body;
-            if (property.verifyTls === false || property.verifyTls === 'false') {
-                cfg.httpsAgent = new (require('https').Agent)({ rejectUnauthorized: false });
+            let token = null;
+            let cookie = null;
+            if (auth.mode === 'login') {
+                const login = await fetchToken(property, security, null);
+                token = login.token;
+                cookie = login.cookie;
+                if (!token && !cookie) {
+                    return { ok: false, status: null, error: 'login did not return a token', data: null };
+                }
             }
+            const headers = addAuthHeaders(fillPlaceholders(parseJson(property.headers), property, security, token), auth, token, cookie);
+            const params = addAuthParams(fillPlaceholders(parseJson(property.query), property, security, token), auth, token);
+            const cfg = axiosConfigFor(property, { method, url: resolveUrlFor(property, tag.address), headers, params });
+            const body = addAuthBody(fillPlaceholders(parseJson(property.readBody), property, security, token), auth, token);
+            if (!['GET', 'HEAD'].includes(method) && Object.keys(body).length > 0) cfg.data = body;
             const res = await axios.request(cfg);
             const value = tag.memaddress ? getByPath(res.data, tag.memaddress) : res.data;
             return { ok: true, status: res.status, value, data: res.data };
         } catch (err) {
-            return { ok: false, status: err && err.response ? err.response.status : null, error: err.message, data: err && err.response ? err.response.data : null };
+            return { ok: false, status: err && err.response ? err.response.status : null, error: err && err.message, data: err && err.response ? err.response.data : null };
         }
     }
 };

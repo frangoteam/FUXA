@@ -299,7 +299,8 @@ module.exports = {
 
         /**
          * POST IoTHTTP test request (device "Test read" button in the UI).
-         * body: { property, tag } -> runs one read and returns { ok, status, value, data }.
+         * body: { deviceId, property, tag } -> runs one read and returns { ok, status, value, data }.
+         * The credentials are taken from the device security storage, never from the request.
          */
         prjApp.post('/api/iothttp/test', secureFnc, async function (req, res) {
             const permission = checkGroupsFnc(req);
@@ -308,10 +309,18 @@ module.exports = {
             }
             try {
                 const iothttp = require('../../runtime/devices/iothttp');
-                const result = await iothttp.testRequest(req.body || {});
+                const { deviceId, property, tag } = req.body || {};
+                let security = null;
+                if (deviceId) {
+                    const stored = await runtime.project.getDeviceProperty({ query: 'security', name: deviceId });
+                    if (stored && stored.value && stored.value !== 'null') {
+                        security = JSON.parse(stored.value);
+                    }
+                }
+                const result = await iothttp.testRequest({ property, tag, security });
                 res.json(result);
             } catch (err) {
-                res.status(500).json({ ok: false, error: err.message });
+                res.status(500).json({ ok: false, error: (err && err.message) || 'unexpected_error' });
             }
         });
 
@@ -364,6 +373,32 @@ function _sanitizeProjectForViewer(project, permission) {
         }
     }
 
+    // IoTHTTP: free JSON fields (headers, query, bodies, write template) are strings, so
+    // removeSensitiveProperties does not look into them, and they may contain
+    // credentials written in clear: the HMI runtime does not need them.
+    for (const device of Object.values(sanitized.devices || {})) {
+        if (device && device.type === 'IoTHTTP') {
+            for (const key of ['headers', 'query', 'readBody', 'loginBody', 'loginHeaders']) {
+                if (device.property) delete device.property[key];
+            }
+            for (const tag of Object.values(device.tags || {})) {
+                // tag.options is usually an object, but the driver also accepts a JSON
+                // string: parse it, otherwise the credentials inside would not be removed.
+                let options = tag && tag.options;
+                const wasString = typeof options === 'string';
+                if (wasString) {
+                    try { options = JSON.parse(options); } catch (_e) { options = null; }
+                }
+                const write = options && options.write;
+                if (write) {
+                    delete write.headers;
+                    delete write.query;
+                    delete write.template;
+                    if (wasString) tag.options = JSON.stringify(options);
+                }
+            }
+        }
+    }
     removeSensitiveProperties(sanitized);
     // Receiver addresses are only needed for project configuration, not HMI runtime.
     for (const notification of Array.isArray(sanitized.notifications) ? sanitized.notifications : []) {
