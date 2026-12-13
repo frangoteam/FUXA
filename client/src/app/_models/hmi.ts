@@ -729,6 +729,8 @@ export class DaqResult {
     gid: string;
     result: any;
     chunk?: DaqChunkType;
+    /** requested tags not authorized to read (returned empty) */
+    unauthorized?: { read?: string[] };
 }
 
 export interface DaqChunkType {

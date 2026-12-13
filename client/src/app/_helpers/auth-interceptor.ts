@@ -6,6 +6,7 @@ import { tap } from 'rxjs/operators';
 
 import { AuthService } from '../_services/auth.service';
 import { ProjectService } from '../_services/project.service';
+import { tagUnauthorizedInterceptorProvider } from './tag-unauthorized-interceptor';
 
 const TOKEN_HEADER_KEY = 'x-access-token';
 const USER_HEADER_KEY = 'x-auth-user';
@@ -61,5 +62,6 @@ export class AuthInterceptor implements HttpInterceptor {
 }
 
 export const httpInterceptorProviders = [
-    { provide: HTTP_INTERCEPTORS, useClass: AuthInterceptor, multi: true }
+    { provide: HTTP_INTERCEPTORS, useClass: AuthInterceptor, multi: true },
+    tagUnauthorizedInterceptorProvider
 ];

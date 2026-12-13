@@ -4,6 +4,7 @@
 
 'use strict';
 var Device = require('./device');
+var tagPermission = require('./tag-permission');
 
 var sharedDevices = {};             // Shared Devices list
 var activeDevices = {};             // Actives Devices list
@@ -18,6 +19,23 @@ const FuxaServerId = '0';
  */
 function init(_runtime) {
     runtime = _runtime;
+    tagPermission.init(_runtime);
+}
+
+/**
+ * Rebuild all the tags read/write permissions (device and tag) from the project devices
+ */
+function rebuildTagPermissions() {
+    try {
+        const projectDevices = Object.assign({}, runtime.project.getDevices() || {});
+        const serverDevice = runtime.project.getServer();
+        if (serverDevice && !projectDevices[serverDevice.id]) {
+            projectDevices[serverDevice.id] = serverDevice;
+        }
+        tagPermission.rebuild(projectDevices);
+    } catch (err) {
+        runtime.logger.error('devices.rebuild-tag-permissions: ' + err);
+    }
 }
 
 /**
@@ -78,6 +96,7 @@ function update() {
  * @param {*} device
  */
 function updateDevice(device) {
+    tagPermission.updateDevice(device);
     if (!activeDevices[device.id]) {
         if (devices.loadDevice(device) && device.enabled) {
             activeDevices[device.id].start();
@@ -101,6 +120,7 @@ function updateDevice(device) {
  * @param {*} device
  */
 function removeDevice(device) {
+    tagPermission.removeDevice(device);
     delete failedDevices[device.id];
     if (!activeDevices[device.id]) {
         delete activeDevices[device.id];
@@ -122,6 +142,7 @@ function load() {
     var serverDevice = runtime.project.getServer();
     activeDevices = {};
     failedDevices = {};
+    rebuildTagPermissions();
     runtime.daqStorage.reset();
     if (serverDevice) {
         devices.loadDevice(serverDevice);
@@ -227,6 +248,9 @@ function getDevicesValues() {
  * @param {*} value
  */
 function getDeviceValue(deviceid, sigid) {
+    if (!tagPermission.canReadInContext(sigid)) {
+        return null;
+    }
     if (activeDevices[deviceid]) {
         return activeDevices[deviceid].getValue(sigid);
     }
@@ -241,6 +265,10 @@ function getDeviceValue(deviceid, sigid) {
  */
  function getTagValue(sigid, fully) {
      try {
+        if (!tagPermission.canReadInContext(sigid)) {
+            runtime.logger.debug(`devices.get-tag-value: read not authorized for '${sigid}'`);
+            return null;
+        }
         let deviceid = getDeviceIdFromTag(sigid)
         if (activeDevices[deviceid]) {
             let result = activeDevices[deviceid].getValue(sigid);
@@ -287,6 +315,10 @@ function getTagId(tagName, deviceName) {
  */
 async function setTagValue(tagid, value) {
     try {
+        if (!tagPermission.canWriteInContext(tagid)) {
+            runtime.logger.debug(`devices.set-tag-value: write not authorized for '${tagid}'`);
+            return null;
+        }
         let deviceid = getDeviceIdFromTag(tagid)
         if (activeDevices[deviceid]) {
             return  await activeDevices[deviceid].setValue(tagid, value);
@@ -304,6 +336,10 @@ async function setTagValue(tagid, value) {
  */
 function getTagDaqSettings(tagId) {
     try {
+        if (!tagPermission.canReadInContext(tagId)) {
+            runtime.logger.debug(`devices.get-tag-daq-settings: read not authorized for '${tagId}'`);
+            return null;
+        }
         let deviceId = getDeviceIdFromTag(tagId)
         if (activeDevices[deviceId]) {
             return activeDevices[deviceId].getTagDaqSettings(tagId);
@@ -322,6 +358,10 @@ function getTagDaqSettings(tagId) {
  */
 function setTagDaqSettings(tagId, settings) {
     try {
+        if (!tagPermission.canWriteInContext(tagId)) {
+            runtime.logger.debug(`devices.set-tag-daq-settings: write not authorized for '${tagId}'`);
+            return null;
+        }
         let deviceId = getDeviceIdFromTag(tagId);
         if (activeDevices[deviceId]) {
             return activeDevices[deviceId].setTagDaqSettings(tagId, settings);
@@ -341,6 +381,10 @@ function setTagDaqSettings(tagId, settings) {
 function enableDevice(deviceName, enable) {
     try {
         let device = runtime.project.getDevice(deviceName);
+        if (device && !tagPermission.canWriteDeviceInContext(device.id)) {
+            runtime.logger.debug(`devices.enableDevice: not authorized for '${deviceName}'`);
+            return;
+        }
         enable = (typeof enable === 'string') ? enable === "true" : Boolean(enable);
         if (device && device.enabled !== enable) {
             device.enabled = enable;
@@ -360,6 +404,10 @@ function enableDevice(deviceName, enable) {
 function getDeviceProperty(deviceName) {
     try {
         let device = runtime.project.getDevice(deviceName);
+        if (device && !tagPermission.canReadDeviceInContext(device.id)) {
+            runtime.logger.debug(`devices.getDeviceProperty: not authorized for '${deviceName}'`);
+            return null;
+        }
         if (device) {
             return device.property;
         }
@@ -378,6 +426,10 @@ function getDeviceProperty(deviceName) {
 function setDeviceProperty(deviceName, property) {
     try {
         let device = runtime.project.getDevice(deviceName);
+        if (device && !tagPermission.canWriteDeviceInContext(device.id)) {
+            runtime.logger.debug(`devices.setDeviceProperty: not authorized for '${deviceName}'`);
+            return null;
+        }
         if (device) {
             device.property = property;
             updateDevice(device);
@@ -397,6 +449,11 @@ function setDeviceProperty(deviceName, property) {
 function getDevice(deviceName, asInterface) {
     try {
         const device = runtime.project.getDevice(deviceName);
+        if (device && !tagPermission.canAccessDeviceInContext(device.id)) {
+            // the device object gives direct read/write to the driver: only with full access
+            runtime.logger.debug(`devices.getDevice: not authorized for '${deviceName}'`);
+            return null;
+        }
         if (device) {
             return asInterface ? activeDevices[device.id].getComm() : activeDevices[device.id];
         }
@@ -450,6 +507,10 @@ function isWoking() {
  * @param {*} value
  */
 async function setDeviceValue(deviceid, sigid, value, fnc) {
+    if (!tagPermission.canWriteInContext(sigid)) {
+        runtime.logger.debug(`devices.set-device-value: write not authorized for '${sigid}'`);
+        return false;
+    }
     if (activeDevices[deviceid]) {
         await activeDevices[deviceid].setValue(sigid, value, fnc);
     }
@@ -560,6 +621,19 @@ async function getHistoricalTags(tagIds, fromTs, toTs) {
             reject(`Incorect Date Format ${fromTs} - ${toTs}`);
         }
 
+        // Not authorized tags are returned empty (no error)
+        const unauthorized = tagPermission.isActive() && Array.isArray(tagIds) ? tagIds.map(tagId => !tagPermission.canReadInContext(tagId)) : null;
+        if (unauthorized && unauthorized.some(denied => denied)) {
+            runtime.logger.debug(`devices.get-historical-tags: read not authorized for some tags`);
+            const authorizedIds = tagIds.filter((tagId, idx) => !unauthorized[idx]);
+            if (!authorizedIds.length) {
+                return resolve(tagIds.map(() => []));
+            }
+            return runtime.daqStorage.getNodesValues(authorizedIds, fromTs, toTs).then((res) => {
+                let pos = 0;
+                resolve(tagIds.map((tagId, idx) => unauthorized[idx] ? [] : res[pos++]));
+            }).catch((err) => reject(err));
+        }
         runtime.daqStorage.getNodesValues(tagIds, fromTs, toTs).then((res) => {
             resolve(res);
         }).catch((err) => reject(err));

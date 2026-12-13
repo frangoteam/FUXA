@@ -91,6 +91,30 @@ export interface PermissionData {
         enabled: string[];
     };
     mode?: PermissionMode;
+    /** Device only: apply the permission to all its tags too (undefined = option not shown) */
+    applyToTags?: boolean;
+    /** Optional translation keys to override the default labels (Show/Enabled) */
+    labels?: PermissionLabels;
+}
+
+/**
+ * True if the item (tag, device) has a read/write permission for the active mode:
+ * roles if user roles are enabled in settings, otherwise groups (the other one is ignored by the server)
+ */
+export function hasPermissionForMode(item: { permission?: number; permissionRoles?: { show: string[]; enabled: string[] } }, roleMode: boolean): boolean {
+    if (!item) {
+        return false;
+    }
+    if (roleMode) {
+        return !!item.permissionRoles?.show?.length || !!item.permissionRoles?.enabled?.length;
+    }
+    return !!item.permission;
+}
+
+export interface PermissionLabels {
+    title?: string;
+    show?: string;
+    enabled?: string;
 }
 
 export type PermissionMode = 'onlyShow' | 'onlyEnable';

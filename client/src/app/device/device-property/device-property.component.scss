@@ -401,6 +401,10 @@
         opacity: 0.65;
         font-size: 12px;
     }
+
+    .vertical-top {
+        vertical-align: top;
+    }
 }
 
 :host ::ng-deep .mat-expansion-panel-body {

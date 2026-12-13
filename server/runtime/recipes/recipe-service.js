@@ -6,6 +6,7 @@
 
 const Events = require('../events');
 const recipeUtils = require('./recipe-utils');
+const tagPermission = require('../devices/tag-permission');
 
 var settings;
 var logger;
@@ -203,6 +204,9 @@ async function downloadRecipe(recipeId) {
             }, gen);
 
             try {
+                if (!tagPermission.canWriteInContext(entry.tagId)) {
+                    throw new Error('Write not authorized for tag ' + (entry.tagName || entry.tagId));
+                }
                 var coerced = coerceValue(entry.value, entry.tagType);
                 var result = await runtime.devices.setTagValue(entry.tagId, coerced);
                 if (result === null || result === undefined) {
@@ -329,6 +333,9 @@ async function uploadRecipe(recipeId) {
             }, gen);
 
             try {
+                if (!tagPermission.canReadInContext(entry.tagId)) {
+                    throw new Error('Read not authorized for tag ' + (entry.tagName || entry.tagId));
+                }
                 var value = await runtime.devices.getTagValue(entry.tagId);
                 if (value === null || value === undefined) {
                     throw new Error('Read failed for tag ' + (entry.tagName || entry.tagId));
