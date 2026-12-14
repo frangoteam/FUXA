@@ -2188,5 +2188,24 @@
     "server": {
         "notification-login": "O usuário \"{{user}}\" iniciou sessão (Login)",
         "notification-logout": "O usuário \"{{user}}\" terminou sessão (Logout)"
-    }
+    },
+    "device.list-import": "Importar Tags (TIA .db / CSV)",
+    "device.import-title": "Importar Tags (S7)",
+    "device.import-file": "Arquivo (.db do TIA ou CSV)",
+    "device.import-db-number": "Número do DB",
+    "device.import-base-offset": "Offset base (bytes)",
+    "device.import-prefix": "Filtro por prefixo (opcional)",
+    "device.import-align": "Alinhamento DWord/Real",
+    "device.import-status": "Situação",
+    "device.import-new": "nova",
+    "device.import-duplicate": "já existe",
+    "device.import-invalid": "inválida",
+    "device.import-add": "Adicionar tags",
+    "device.import-hint": "A fonte externa (.db) do TIA não traz o número do DB — informe acima. Tags existentes nunca são sobrescritas nem duplicadas; só entram nomes/endereços novos.",
+    "device.import-err-file": "Falha ao ler o arquivo.",
+    "device.import-err-empty": "Nenhuma variável encontrada no arquivo.",
+    "device.import-err-array": "Array não suportado",
+    "device.import-err-type": "Tipo '{{type}}' não suportado",
+    "device.import-err-at": "Nome não pode conter '@'",
+    "device.import-err-unknown": "Tipo/endereço não reconhecido"
 }
