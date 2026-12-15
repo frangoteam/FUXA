@@ -151,6 +151,14 @@ export enum DaqStoreType {
     questDB = 'questDB',
 }
 
+/**
+ * DAQ store types whose client is an optional plugin (Plugins page):
+ * DaqStoreType key -> plugin name. The type can be selected only when the plugin is installed.
+ */
+export const DaqStorePlugins: { [type: string]: string } = {
+    IoTDB: '@iotdb/client',
+};
+
 export enum influxDBVersionType {
     VERSION_18_FLUX = '1.8-flux',
     VERSION_20 = '2.0',

@@ -1906,6 +1906,8 @@
     "dlg.app-settings-daqstore-organization": "组织",
     "dlg.app-settings-daqstore-retention": "保留",
     "dlg.app-settings-daqstore-database": "数据库名称",
+    "dlg.app-settings-daqstore-plugin-required": "需要插件",
+    "dlg.app-settings-daqstore-plugin-missing": "未安装 {{value}} 插件：请在插件页面安装，否则 DAQ 将使用 SQLite。",
     "dlg.app-settings-daqstore-iotdb-host": "IoTDB 主机",
     "dlg.app-settings-daqstore-iotdb-port": "IoTDB 端口",
     "dlg.app-settings-daqstore-iotdb-database": "IoTDB 树模型数据库路径",

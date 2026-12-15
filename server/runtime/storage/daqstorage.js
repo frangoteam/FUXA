@@ -53,7 +53,13 @@ function addDaqNode(_id, fncgetprop) {
         } else if(id === DaqStoreTypeEnum.TDengine){
             daqDB[id] = TDengine.create(settings, logger, currentStorateDB);
         } else if(id === DaqStoreTypeEnum.IoTDB){
-            daqDB[id] = IoTDB.create(settings, logger, currentStorateDB);
+            // the client is a plugin: checked every time, so no restart is needed after installing it
+            if (IoTDB.isAvailable()) {
+                daqDB[id] = IoTDB.create(settings, logger, currentStorateDB);
+            } else {
+                logger.warn(`daqstorage: IoTDB storage selected but the plugin ${IoTDB.CLIENT_PACKAGE} is not installed. Falling back to SQLite.`);
+                daqDB[id] = SqliteDB.create(settings, logger, id, currentStorateDB);
+            }
         } else if(id === DaqStoreTypeEnum.questDB){
             const QuestDB = _getQuestDbModule();
             if (QuestDB) {

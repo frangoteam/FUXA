@@ -149,10 +149,15 @@
                     <div class="my-form-field block">
                         <span>{{'dlg.app-settings-daqstore-type' | translate}}</span>
                         <mat-select [(value)]="settings.daqstore.type" style="width: 200px">
-                            <mat-option *ngFor="let type of daqstoreType | enumToArray" [value]="type.key">
+                            <mat-option *ngFor="let type of daqstoreType | enumToArray" [value]="type.key"
+                                [disabled]="!isDaqStoreAvailable(type.key) && settings.daqstore.type !== type.key">
                                 {{ type.value }}
+                                <span *ngIf="!isDaqStoreAvailable(type.key)">({{'dlg.app-settings-daqstore-plugin-required' | translate}})</span>
                             </mat-option>
                         </mat-select>
+                    </div>
+                    <div *ngIf="settings.daqstore.type && !isDaqStoreAvailable(settings.daqstore.type)" class="node-red-info node-red-security-warning">
+                        {{'dlg.app-settings-daqstore-plugin-missing' | translate: { value: getDaqStorePlugin(settings.daqstore.type) } }}
                     </div>
                     <div *ngIf="settings.daqstore.type" class="block">
                         <div [ngSwitch]="settings.daqstore.type">

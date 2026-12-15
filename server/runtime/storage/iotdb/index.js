@@ -1,7 +1,31 @@
 'use strict';
 
-const { Session, TSDataType } = require('@iotdb/client');
 const utils = require('../../utils');
+
+// The IoTDB client is an optional plugin (Plugins page): it is loaded only when
+// the IoTDB DAQ store is used, so installations without it are not affected.
+const CLIENT_PACKAGE = '@iotdb/client';
+const DEFAULT_CREDENTIALS = { username: 'root', password: 'root' };
+
+let iotdbClient = null;
+
+function loadClient() {
+    if (iotdbClient) {
+        return iotdbClient;
+    }
+    try {
+        iotdbClient = require(CLIENT_PACKAGE);
+    } catch {
+        try {
+            // installed as plugin in the isolated runtime (lazy: avoid a load-time cycle)
+            const manager = require('../../plugins').manager;
+            iotdbClient = manager ? manager.require(CLIENT_PACKAGE) : null;
+        } catch {
+            iotdbClient = null;
+        }
+    }
+    return iotdbClient;
+}
 
 function encodePathSegment(prefix, value) {
     return `${prefix}_${Buffer.from(String(value ?? ''), 'utf8').toString('hex') || 'empty'}`;
@@ -15,7 +39,7 @@ function getDatabasePath(value) {
     return database;
 }
 
-function getValueInfo(value) {
+function getValueInfo(value, TSDataType) {
     if (utils.isNullOrUndefined(value)) {
         return null;
     }
@@ -43,7 +67,8 @@ function getTimestamp(value) {
     return Number.isSafeInteger(timestamp) && timestamp >= 0 ? timestamp : null;
 }
 
-function IoTDB(_settings, _log, _currentStorage) {
+function IoTDB(_settings, _log, _currentStorage, _client) {
+    const { Session, TSDataType } = _client;
     const daqstore = _settings.daqstore || {};
     const logger = _log;
     const currentStorage = _currentStorage;
@@ -51,14 +76,17 @@ function IoTDB(_settings, _log, _currentStorage) {
     const config = {
         host: daqstore.host || '127.0.0.1',
         port: Number(daqstore.iotdbPort) || 6667,
-        username: daqstore.credentials?.username || 'root',
-        password: daqstore.credentials?.password || 'root',
+        username: daqstore.credentials?.username || DEFAULT_CREDENTIALS.username,
+        password: daqstore.credentials?.password || DEFAULT_CREDENTIALS.password,
         fetchSize: 512,
     };
+    if (config.username === DEFAULT_CREDENTIALS.username && config.password === DEFAULT_CREDENTIALS.password) {
+        logger.warn('IoTDB uses the default credentials root/root: set a user and password in the DAQ store settings');
+    }
     const schemaTypes = new Map();
-    let session = null;
-    let connectPromise = null;
-    let operationQueue = Promise.resolve();
+    // separate sessions and queues: a long history read does not delay the DAQ writes
+    const writer = createChannel('write');
+    const reader = createChannel('read');
     let closing = false;
 
     this.setCall = function (_fncGetProp) {
@@ -68,7 +96,7 @@ function IoTDB(_settings, _log, _currentStorage) {
     let fncGetTagProp = null;
 
     this.init = async function () {
-        await connect();
+        await connect(writer);
     };
 
     this.addDaqValues = function (tagsValues, _deviceName, deviceId) {
@@ -87,7 +115,7 @@ function IoTDB(_settings, _log, _currentStorage) {
                 continue;
             }
 
-            const value = getValueInfo(tag.value);
+            const value = getValueInfo(tag.value, TSDataType);
             const timestamp = getTimestamp(tag.timestamp);
             if (!value || timestamp === null) {
                 logger.warn(`iotdb-addDaqValues skipped unsupported value for tag ${tagId}`);
@@ -120,8 +148,8 @@ function IoTDB(_settings, _log, _currentStorage) {
             return Promise.reject(new Error('IoTDB storage is closing'));
         }
 
-        return enqueue(async () => {
-            const activeSession = await connect();
+        return enqueue(writer, async () => {
+            const activeSession = await connect(writer);
             try {
                 const tablets = [];
                 for (const [devicePath, device] of devices) {
@@ -144,7 +172,7 @@ function IoTDB(_settings, _log, _currentStorage) {
                 }
                 await activeSession.insertTablets(tablets);
             } catch (error) {
-                await invalidateSession(activeSession);
+                await invalidateSession(writer, activeSession);
                 throw error;
             }
         }).catch(error => {
@@ -159,9 +187,11 @@ function IoTDB(_settings, _log, _currentStorage) {
             return Promise.reject(new RangeError('IoTDB history range must be a valid increasing millisecond range'));
         }
 
-        return enqueue(async () => {
-            const activeSession = await connect();
+        return enqueue(reader, async () => {
+            const activeSession = await connect(reader);
             const measurement = encodePathSegment('m', tagId);
+            // the tag id is unique across devices, so the query does not need the device:
+            // it matches the measurement below every device of the database
             const query = `SELECT ${measurement} FROM ${getValidatedDatabasePath()}.** WHERE time >= ${from} AND time < ${to}`;
             let dataSet;
             try {
@@ -191,7 +221,7 @@ function IoTDB(_settings, _log, _currentStorage) {
                 }
                 return data.sort((a, b) => a.dt - b.dt);
             } catch (error) {
-                await invalidateSession(activeSession);
+                await invalidateSession(reader, activeSession);
                 logger.error(`iotdb-getDaqValue failed! ${error.message || error}`);
                 throw error;
             } finally {
@@ -204,17 +234,9 @@ function IoTDB(_settings, _log, _currentStorage) {
 
     this.close = function () {
         closing = true;
-        return operationQueue.then(async () => {
-            if (connectPromise) {
-                await connectPromise.catch(() => null);
-            }
-            const currentSession = session;
-            session = null;
-            schemaTypes.clear();
-            if (currentSession) {
-                await currentSession.close();
-                logger.info('IoTDB connection closed');
-            }
+        schemaTypes.clear();
+        return Promise.all([closeChannel(writer), closeChannel(reader)]).then(() => {
+            logger.info('IoTDB connection closed');
         });
     };
 
@@ -224,30 +246,49 @@ function IoTDB(_settings, _log, _currentStorage) {
         return map;
     };
 
-    async function connect() {
+    function createChannel(name) {
+        return { name, session: null, connectPromise: null, queue: Promise.resolve() };
+    }
+
+    async function closeChannel(channel) {
+        await channel.queue;
+        if (channel.connectPromise) {
+            await channel.connectPromise.catch(() => null);
+        }
+        const currentSession = channel.session;
+        channel.session = null;
+        if (currentSession) {
+            await currentSession.close();
+        }
+    }
+
+    async function connect(channel) {
         if (closing) {
             throw new Error('IoTDB storage is closed');
         }
-        if (session && session.isOpen()) {
-            return session;
+        if (channel.session && channel.session.isOpen()) {
+            return channel.session;
         }
-        if (connectPromise) {
-            return connectPromise;
+        if (channel.connectPromise) {
+            return channel.connectPromise;
         }
 
-        connectPromise = (async () => {
+        channel.connectPromise = (async () => {
             const candidate = new Session(config);
             try {
                 await candidate.open();
-                try {
-                    await candidate.executeNonQueryStatement(`CREATE DATABASE ${getValidatedDatabasePath()}`);
-                } catch (error) {
-                    if (!/has already been created as database/i.test(error.message || '')) {
-                        throw error;
+                if (channel === writer) {
+                    // only the writer creates the database, reads do not need it
+                    try {
+                        await candidate.executeNonQueryStatement(`CREATE DATABASE ${getValidatedDatabasePath()}`);
+                    } catch (error) {
+                        if (!/has already been created as database/i.test(error.message || '')) {
+                            throw error;
+                        }
                     }
                 }
-                session = candidate;
-                logger.info(`IoTDB connected to ${config.host}:${config.port}`);
+                channel.session = candidate;
+                logger.info(`IoTDB ${channel.name} session connected to ${config.host}:${config.port}`);
                 return candidate;
             } catch (error) {
                 await candidate.close().catch(() => {});
@@ -255,15 +296,15 @@ function IoTDB(_settings, _log, _currentStorage) {
             }
         })();
         try {
-            return await connectPromise;
+            return await channel.connectPromise;
         } finally {
-            connectPromise = null;
+            channel.connectPromise = null;
         }
     }
 
-    function enqueue(operation) {
-        const result = operationQueue.then(operation, operation);
-        operationQueue = result.catch(() => {});
+    function enqueue(channel, operation) {
+        const result = channel.queue.then(operation, operation);
+        channel.queue = result.catch(() => {});
         return result;
     }
 
@@ -322,10 +363,12 @@ function IoTDB(_settings, _log, _currentStorage) {
         }
     }
 
-    async function invalidateSession(activeSession) {
-        if (session === activeSession) {
-            session = null;
-            schemaTypes.clear();
+    async function invalidateSession(channel, activeSession) {
+        if (channel.session === activeSession) {
+            channel.session = null;
+            if (channel === writer) {
+                schemaTypes.clear();
+            }
         }
         await activeSession.close().catch(() => {});
     }
@@ -336,13 +379,23 @@ function IoTDB(_settings, _log, _currentStorage) {
 }
 
 module.exports = {
+    CLIENT_PACKAGE,
+    /** true if the IoTDB client (plugin) is installed */
+    isAvailable: function () {
+        return !!loadClient();
+    },
     create: function (data, logger, currentStorage) {
-        return new IoTDB(data, logger, currentStorage);
+        const client = loadClient();
+        if (!client) {
+            throw new Error(`IoTDB client '${CLIENT_PACKAGE}' not installed: install the IoTDB plugin`);
+        }
+        return new IoTDB(data, logger, currentStorage, client);
     },
     _private: {
         encodePathSegment,
         getDatabasePath,
         getTimestamp,
         getValueInfo,
+        _resetClient() { iotdbClient = null; },
     }
 };
