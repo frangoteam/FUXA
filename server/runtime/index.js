@@ -929,12 +929,21 @@ function updateAlarmsStatus(socket) {
 }
 
 /**
- * Trasmit the scripts console output
+ * Trasmit the scripts console output to the admin sockets only: it is read by the
+ * script editor and may contain anything a server script logs (GHSA-7w69-58ph-rj7m)
  * @param {*} output
  */
 function scriptConsoleOutput(output) {
     try {
-        io.emit(Events.IoEventTypes.SCRIPT_CONSOLE, output);
+        if (!settings || !settings.secureEnabled) {
+            io.emit(Events.IoEventTypes.SCRIPT_CONSOLE, output);
+            return;
+        }
+        io.sockets.sockets.forEach((socket) => {
+            if (isSocketAdminAuthorized(socket)) {
+                socket.emit(Events.IoEventTypes.SCRIPT_CONSOLE, output);
+            }
+        });
     } catch (err) {
     }
 }
