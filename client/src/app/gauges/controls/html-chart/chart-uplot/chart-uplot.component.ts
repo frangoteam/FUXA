@@ -357,7 +357,7 @@ export class ChartUplotComponent implements OnInit, AfterViewInit, OnDestroy {
             if (line.zones?.some(zone => zone.fill)) {
                 const zones = this.generateZones(line.zones, 'fill', fallbackFill);
                 if (zones) {
-                    serie.fill = (self, seriesIndex) => this.nguplot.scaleGradient(self, line.yaxis, 1, zones, true) || fallbackFill;
+                    serie.fill = (self, seriesIndex) => this.nguplot?.scaleGradient(self, line.yaxis, 1, zones, true) || fallbackFill;
                 }
             } else if (line.fill) {
                 serie.fill = line.fill;
@@ -366,7 +366,7 @@ export class ChartUplotComponent implements OnInit, AfterViewInit, OnDestroy {
             if (line.zones?.some(zone => zone.stroke)) {
                 const zones = this.generateZones(line.zones, 'stroke', fallbackStroke);
                 if (zones) {
-                    serie.stroke = (self, seriesIndex) => this.nguplot.scaleGradient(self, line.yaxis, 1, zones, true) || fallbackStroke;
+                    serie.stroke = (self, seriesIndex) => this.nguplot?.scaleGradient(self, line.yaxis, 1, zones, true) || fallbackStroke;
                 }
             } else if (line.color) {
                 serie.stroke = line.color;
