@@ -259,19 +259,26 @@ export class MatSelectSearchComponent implements OnInit, OnDestroy, AfterViewIni
      * Focuses the search input field
      * @private
      */
-    public _focus() {
+    public _focus(retry = true) {
         if (!this.searchSelectInput) {
+            return;
+        }
+        // the panel may not be rendered yet when openedChange emits (Angular Material 20)
+        const panel = this.matSelect.panel?.nativeElement;
+        if (!panel && retry) {
+            setTimeout(() => this._focus(false));
             return;
         }
         // save and restore scrollTop of panel, since it will be reset by focus()
         // note: this is hacky
-        const panel = this.matSelect.panel.nativeElement;
-        const scrollTop = panel.scrollTop;
+        const scrollTop = panel?.scrollTop;
 
         // focus
         this.searchSelectInput.nativeElement.focus();
 
-        panel.scrollTop = scrollTop;
+        if (panel) {
+            panel.scrollTop = scrollTop;
+        }
     }
 
     /**
