@@ -40,7 +40,7 @@ export class MapsLocationPropertyComponent implements OnInit {
         this.views = this.projectService.getViews()?.filter(view => view.type !== ViewType.maps);
         this.actions = Utils.clone(this.location.actions || []);
         this.variablesMapping = Utils.clone(this.location.variablesMapping || []);
-        this.mappingData = { devices: this.projectService.getDevices() };
+        this.mappingData = { devices: Object.values(this.projectService.getDevices()) };
         this.formGroup = this.fb.group({
             name: [this.location.name, Validators.required],
             latitude: [this.location.latitude],

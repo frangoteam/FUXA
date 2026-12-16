@@ -16,13 +16,14 @@
             right: 0px;
             bottom: 0px;
         }
+    }
 
-        .hidden-trigger {
-            position: absolute;
-            opacity: 0;
-            pointer-events: none;
-            z-index: -1;
-        }
+    // the context menu trigger is outside .container: keep it invisible and not clickable
+    .hidden-trigger {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+        z-index: -1;
     }
 }
 :host ::ng-deep .leaflet-popup-content-wrapper {

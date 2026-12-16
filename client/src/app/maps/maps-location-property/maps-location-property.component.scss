@@ -2,7 +2,9 @@
     .container {
         .mat-dialog-content
         {
-            min-width: 620px;
+            width: 720px;
+            max-width: 90vw;
+            box-sizing: border-box;
             overflow: hidden;
             padding-bottom: 7px;
 
