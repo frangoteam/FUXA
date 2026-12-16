@@ -2241,5 +2241,6 @@
     "device.import-err-type": "Type '{{type}}' is not supported",
     "device.import-err-at": "Name cannot contain '@'",
     "device.import-err-unknown": "Type/address not recognized",
-    "device.import-err-optimized": "Optimized DB: absolute addresses are not available (optimized blocks have no fixed layout). Re-export the DB with non-optimized access."
+    "device.import-err-optimized": "Optimized DB: absolute addresses are not available (optimized blocks have no fixed layout). Re-export the DB with non-optimized access.",
+    "device.import-err-db": "Enter the DB number above before loading the file."
 }

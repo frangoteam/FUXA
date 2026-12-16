@@ -52,6 +52,8 @@ export class TagImportS7Component {
     baseOffset = 0;
     prefixFilter = '';
     fileName = '';
+    loadedText = '';
+    loadedFileName = '';
     parseError = '';
     rows: ImportRow[] = [];
     format: 'scl' | 'csv' | 'unknown' = 'unknown';
@@ -69,6 +71,19 @@ export class TagImportS7Component {
         this.existingAddresses = new Set(tags.map((t) => this.normAddr(t.address)));
     }
 
+    get isValidDb(): boolean {
+        const n = Number(this.dbNumber);
+        return Number.isInteger(n) && n >= 1 && n <= 65535;
+    }
+
+    onDbNumberChange() {
+        // The DB number can be filled (or changed) after the file is chosen: re-parse the
+        // loaded file so the preview always matches the number in the field.
+        if (this.loadedText) {
+            this.parse(this.loadedText, this.loadedFileName);
+        }
+    }
+
     normAddr(addr: string): string {
         return String(addr || '').replace(/\s/g, '').replace(/^%/, '').toUpperCase();
     }
@@ -77,10 +92,13 @@ export class TagImportS7Component {
         const file: File = ev.target && ev.target.files ? ev.target.files[0] : null;
         if (!file) { return; }
         this.fileName = file.name;
+        this.loadedFileName = file.name;
         const reader = new FileReader();
         reader.onload = () => {
+            const text = String(reader.result || '');
+            this.loadedText = text;
             try {
-                this.parse(String(reader.result || ''), file.name);
+                this.parse(text, file.name);
             } catch (e) {
                 this.rows = [];
                 this.parseError = (e && e.message) ? e.message : this.translate.instant('device.import-err-file');
@@ -93,6 +111,13 @@ export class TagImportS7Component {
     parse(text: string, fileName: string) {
         this.parseError = '';
         this.rows = [];
+        if (!this.isValidDb) {
+            // The TIA external source (.db) does not carry the DB number: without it the
+            // generated DBx addresses would be invalid (DBnull.*), so refuse to parse.
+            this.format = 'unknown';
+            this.parseError = this.translate.instant('device.import-err-db');
+            return;
+        }
         const clean = text.replace(/\r/g, '');
         if (/DATA_BLOCK/i.test(clean) && /STRUCT/i.test(clean)) {
             this.format = 'scl';
@@ -251,6 +276,9 @@ export class TagImportS7Component {
     }
 
     add() {
+        if (!this.isValidDb) {
+            return;
+        }
         const p = this.prefixFilter.trim().toLowerCase();
         const selected = this.rows.filter((r) => r.status === 'new' && (!p || r.name.toLowerCase().startsWith(p)));
         const tags: Tag[] = selected.map((r) => {

@@ -10,7 +10,7 @@
             </div>
             <div class="my-form-field item-block">
                 <span>{{'device.import-db-number' | translate}}</span>
-                <input type="number" min="1" max="65535" [(ngModel)]="dbNumber" name="dbNumber" required>
+                <input type="number" min="1" max="65535" [(ngModel)]="dbNumber" (ngModelChange)="onDbNumberChange()" name="dbNumber" required>
             </div>
             <div class="my-form-field item-block">
                 <span>{{'device.import-base-offset' | translate}}</span>

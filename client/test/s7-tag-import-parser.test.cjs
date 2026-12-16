@@ -53,14 +53,14 @@ function loadComponent() {
     return exports;
 }
 
-function parse(text) {
+function parse(text, dbNumber = 1) {
     const { TagImportS7Component } = loadComponent();
     const dialog = { value: null, close(v) { this.value = v; } };
     const translate = {
         instant: (key, params) => key + (params && params.type ? ':' + params.type : '')
     };
     const component = new TagImportS7Component(dialog, { device: { tags: {} }, tags: [] }, translate);
-    component.dbNumber = 1;
+    component.dbNumber = dbNumber;
     component.parse(text, 'test.db');
     return { component, dialog };
 }
@@ -135,4 +135,21 @@ test('an optimized DB is refused instead of generating absolute addresses', () =
    END_STRUCT;`);
     assert.equal(component.parseError, 'device.import-err-optimized');
     assert.equal(component.rows.length, 0);
+});
+
+test('missing DB number blocks the parse and changing it re-parses the loaded file', () => {
+    const text = `DATA_BLOCK "DB32"
+{ S7_Optimized_Access := 'FALSE' }
+   STRUCT
+      a : Int;
+   END_STRUCT;`;
+    const { component } = parse(text, null);
+    assert.equal(component.parseError, 'device.import-err-db');
+    assert.equal(component.rows.length, 0);
+    component.loadedText = text;
+    component.loadedFileName = 'test.db';
+    component.dbNumber = 32;
+    component.onDbNumberChange();
+    assert.equal(component.parseError, '');
+    assert.deepEqual(rows(component), [['a', 'Int', 'DB32.DBW0', 'new']]);
 });

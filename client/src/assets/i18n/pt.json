@@ -2207,5 +2207,6 @@
     "device.import-err-type": "Tipo '{{type}}' não suportado",
     "device.import-err-at": "Nome não pode conter '@'",
     "device.import-err-unknown": "Tipo/endereço não reconhecido",
-    "device.import-err-optimized": "DB otimizado: não há endereços absolutos (blocos otimizados não têm layout fixo). Exporte o DB com acesso não otimizado."
+    "device.import-err-optimized": "DB otimizado: não há endereços absolutos (blocos otimizados não têm layout fixo). Exporte o DB com acesso não otimizado.",
+    "device.import-err-db": "Informe o número do DB acima antes de carregar o arquivo."
 }
