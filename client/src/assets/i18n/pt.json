@@ -2195,7 +2195,6 @@
     "device.import-db-number": "Número do DB",
     "device.import-base-offset": "Offset base (bytes)",
     "device.import-prefix": "Filtro por prefixo (opcional)",
-    "device.import-align": "Alinhamento DWord/Real",
     "device.import-status": "Situação",
     "device.import-new": "nova",
     "device.import-duplicate": "já existe",
@@ -2207,5 +2206,6 @@
     "device.import-err-array": "Array não suportado",
     "device.import-err-type": "Tipo '{{type}}' não suportado",
     "device.import-err-at": "Nome não pode conter '@'",
-    "device.import-err-unknown": "Tipo/endereço não reconhecido"
+    "device.import-err-unknown": "Tipo/endereço não reconhecido",
+    "device.import-err-optimized": "DB otimizado: não há endereços absolutos (blocos otimizados não têm layout fixo). Exporte o DB com acesso não otimizado."
 }

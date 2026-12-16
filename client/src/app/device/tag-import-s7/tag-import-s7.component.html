@@ -20,13 +20,6 @@
                 <span>{{'device.import-prefix' | translate}}</span>
                 <input type="text" [(ngModel)]="prefixFilter" name="prefixFilter" placeholder="Status_, processo_">
             </div>
-            <div class="my-form-field item-block">
-                <span>{{'device.import-align' | translate}}</span>
-                <mat-select [(value)]="alignDword4" name="alignDword4">
-                    <mat-option [value]="true">DWord/Real = 4 bytes</mat-option>
-                    <mat-option [value]="false">DWord/Real = 2 bytes</mat-option>
-                </mat-select>
-            </div>
         </div>
 
         <div class="import-info" *ngIf="fileName">

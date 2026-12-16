@@ -18,22 +18,25 @@ interface ImportRow {
     message?: string;
 }
 
-// Layout de DB S7 (não otimizado). Alinhamento:
-// Bool = bit empacotado; Byte = 1; Int/Word = 2; DInt/DWord/Real = 4 (config).
-const TYPE_MAP: { [k: string]: { fuxa: string; kind: string; size: number; align: number } } = {
-    bool: { fuxa: 'Bool', kind: 'DBX', size: 0, align: 0 },
-    byte: { fuxa: 'Byte', kind: 'DBB', size: 1, align: 1 },
-    char: { fuxa: 'Byte', kind: 'DBB', size: 1, align: 1 },
-    sbyte: { fuxa: 'Byte', kind: 'DBB', size: 1, align: 1 },
-    usint: { fuxa: 'Byte', kind: 'DBB', size: 1, align: 1 },
-    int: { fuxa: 'Int', kind: 'DBW', size: 2, align: 2 },
-    sint: { fuxa: 'Int', kind: 'DBW', size: 2, align: 2 },
-    word: { fuxa: 'Word', kind: 'DBW', size: 2, align: 2 },
-    uint: { fuxa: 'Word', kind: 'DBW', size: 2, align: 2 },
-    dint: { fuxa: 'DInt', kind: 'DBD', size: 4, align: 4 },
-    udint: { fuxa: 'DWord', kind: 'DBD', size: 4, align: 4 },
-    dword: { fuxa: 'DWord', kind: 'DBD', size: 4, align: 4 },
-    real: { fuxa: 'Real', kind: 'DBD', size: 4, align: 4 }
+// Non-optimized S7 DB layout (classic access): Bool is bit packed; every multi-byte
+// type (Int/Word/DInt/DWord/Real) and nested Struct starts on an even byte - there is
+// no 4-byte alignment in a standard DB. Byte types (Byte/Char/SByte/USInt/SInt) are
+// 1 byte. FUXA has no signed 8-bit tag type, so SInt/SByte/USInt are imported as
+// Byte to keep the byte width (and therefore every following offset) correct.
+const TYPE_MAP: { [k: string]: { fuxa: string; kind: string; size: number } } = {
+    bool: { fuxa: 'Bool', kind: 'DBX', size: 0 },
+    byte: { fuxa: 'Byte', kind: 'DBB', size: 1 },
+    char: { fuxa: 'Byte', kind: 'DBB', size: 1 },
+    sbyte: { fuxa: 'Byte', kind: 'DBB', size: 1 },
+    usint: { fuxa: 'Byte', kind: 'DBB', size: 1 },
+    sint: { fuxa: 'Byte', kind: 'DBB', size: 1 },
+    int: { fuxa: 'Int', kind: 'DBW', size: 2 },
+    word: { fuxa: 'Word', kind: 'DBW', size: 2 },
+    uint: { fuxa: 'Word', kind: 'DBW', size: 2 },
+    dint: { fuxa: 'DInt', kind: 'DBD', size: 4 },
+    udint: { fuxa: 'DWord', kind: 'DBD', size: 4 },
+    dword: { fuxa: 'DWord', kind: 'DBD', size: 4 },
+    real: { fuxa: 'Real', kind: 'DBD', size: 4 }
     // LReal intentionally omitted: FUXA has no 64-bit tag type and mapping it to Real
     // would reserve 8 bytes while the tag only reads 4, shifting every later offset.
 };
@@ -48,7 +51,6 @@ export class TagImportS7Component {
     dbNumber: number = null;
     baseOffset = 0;
     prefixFilter = '';
-    alignDword4 = true;
     fileName = '';
     parseError = '';
     rows: ImportRow[] = [];
@@ -94,6 +96,12 @@ export class TagImportS7Component {
         const clean = text.replace(/\r/g, '');
         if (/DATA_BLOCK/i.test(clean) && /STRUCT/i.test(clean)) {
             this.format = 'scl';
+            if (/S7_Optimized_Access\s*:=\s*'TRUE'/i.test(clean)) {
+                // Optimized access blocks have no fixed layout: absolute DBx addresses
+                // cannot be read through PUT/GET, so refuse instead of inventing offsets.
+                this.parseError = this.translate.instant('device.import-err-optimized');
+                return;
+            }
             this.parseScl(clean);
         } else {
             this.format = 'csv';
@@ -104,34 +112,55 @@ export class TagImportS7Component {
         }
     }
 
-    // ---- SCL (fonte externa do TIA: DATA_BLOCK ... STRUCT ... END_STRUCT) ----
+    // ---- SCL (external TIA source: DATA_BLOCK ... STRUCT ... END_STRUCT) ----
     private parseScl(text: string) {
         const lines = text.split('\n');
         let inStruct = false;
         let byteOffset = this.baseOffset;
         let bitPos = 0;
+        const structStack: string[] = [];
         const closeBits = () => { if (bitPos > 0) { byteOffset++; bitPos = 0; } };
-        const align = (a: number) => { if (a > 1 && byteOffset % a !== 0) { byteOffset += a - (byteOffset % a); } };
+        // Standard (non-optimized) DB: multi-byte types and nested Structs align to an even byte.
+        const alignEven = () => { if (byteOffset % 2 !== 0) { byteOffset++; } };
+        const memberRe = /^(?:(?:hidden|visible|readonly)\s+)?(?:"([^"]+)"|([A-Za-z_][\w\-]*))\s*:\s*([A-Za-z][A-Za-z0-9_]*)(\s*\[[^\]]*\])?/;
 
         for (const raw of lines) {
-            const line = raw.trim();
+            // TIA writes non-default attributes as `hidden { ExternalAccessible := 'False'; ... } : Int;`
+            const line = raw.trim().replace(/\{[^}]*\}/g, ' ').replace(/\s+/g, ' ').trim();
+            if (!line) { continue; }
             if (/^STRUCT\b/i.test(line)) { inStruct = true; continue; }
-            if (/^END_STRUCT/i.test(line)) { break; }
-            if (!inStruct || !line) { continue; }
+            if (/^END_STRUCT\b/i.test(line)) {
+                if (structStack.length) {
+                    closeBits();
+                    structStack.pop();
+                    continue;
+                }
+                break; // root END_STRUCT
+            }
+            if (!inStruct) { continue; }
 
-            const m = /^(?:"([^"]+)"|([A-Za-z_][\w\-]*))\s*:\s*([A-Za-z][A-Za-z0-9_]*)(\s*\[[^\]]*\])?/.exec(line);
+            const m = memberRe.exec(line);
             if (!m) { continue; }
             const name = (m[1] || m[2] || '').trim();
-            const s7type = (m[3] || '').trim().toLowerCase();
-            if (m[4]) { // array — fora do escopo v1
-                this.rows.push({ name, fuxaType: '', address: '', offsetText: '', status: 'invalid', message: this.translate.instant('device.import-err-array') });
+            const rawType = (m[3] || '').trim();
+            const s7type = rawType.toLowerCase();
+            if (m[4]) { // arrays are out of scope in v1
+                this.rows.push({ name: this.qualifiedName(structStack, name), fuxaType: '', address: '', offsetText: '', status: 'invalid', message: this.translate.instant('device.import-err-array') });
+                continue;
+            }
+            if (s7type === 'struct') {
+                // a nested struct starts on a new even byte and reserves no bytes of its own
+                closeBits();
+                alignEven();
+                structStack.push(name);
                 continue;
             }
             const def = TYPE_MAP[s7type];
             if (!def) {
-                this.rows.push({ name, fuxaType: '', address: '', offsetText: '', status: 'invalid', message: this.translate.instant('device.import-err-type', { type: m[3] }) });
+                this.rows.push({ name: this.qualifiedName(structStack, name), fuxaType: '', address: '', offsetText: '', status: 'invalid', message: this.translate.instant('device.import-err-type', { type: rawType }) });
                 continue;
             }
+            const tagName = this.qualifiedName(structStack, name);
             let address = '';
             let offsetText = '';
             if (s7type === 'bool') {
@@ -141,14 +170,17 @@ export class TagImportS7Component {
                 if (bitPos > 7) { byteOffset++; bitPos = 0; }
             } else {
                 closeBits();
-                const a = def.align === 4 && !this.alignDword4 ? 2 : def.align;
-                align(a);
+                alignEven();
                 address = `DB${this.dbNumber}.${def.kind}${byteOffset}`;
                 offsetText = String(byteOffset);
                 byteOffset += def.size;
             }
-            this.pushRow(name, def.fuxa, address, offsetText);
+            this.pushRow(tagName, def.fuxa, address, offsetText);
         }
+    }
+
+    private qualifiedName(stack: string[], name: string): string {
+        return stack.length ? stack.join('.') + '.' + name : name;
     }
 
     // ---- CSV (tabela de tags do PLC e/ou exportação de DB) ----
