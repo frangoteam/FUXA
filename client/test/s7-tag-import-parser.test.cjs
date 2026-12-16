@@ -153,3 +153,27 @@ test('missing DB number blocks the parse and changing it re-parses the loaded fi
     assert.equal(component.parseError, '');
     assert.deepEqual(rows(component), [['a', 'Int', 'DB32.DBW0', 'new']]);
 });
+
+test('all new rows start selected and unchecking excludes them from the import', () => {
+    const { component, dialog } = parse(`DATA_BLOCK "DB1"
+{ S7_Optimized_Access := 'FALSE' }
+   STRUCT
+      a : Int;
+      b : Int;
+      c : Int;
+   END_STRUCT;`);
+    assert.equal(component.selectedCount, 3);
+    assert.equal(component.allVisibleSelected, true);
+    component.rows.find(r => r.name === 'b').selected = false;
+    assert.equal(component.selectedCount, 2);
+    assert.equal(component.allVisibleSelected, false);
+    component.add();
+    assert.deepEqual(JSON.parse(JSON.stringify(dialog.value.map(t => [t.name, t.address]))), [
+        ['a', 'DB1.DBW0'],
+        ['c', 'DB1.DBW4']
+    ]);
+    component.toggleVisible(false);
+    assert.equal(component.selectedCount, 0);
+    component.toggleVisible(true);
+    assert.equal(component.selectedCount, 3);
+});

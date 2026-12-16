@@ -16,6 +16,7 @@ interface ImportRow {
     offsetText: string;
     status: 'new' | 'duplicate' | 'invalid';
     message?: string;
+    selected?: boolean;
 }
 
 // Non-optimized S7 DB layout (classic access): Bool is bit packed; every multi-byte
@@ -170,7 +171,7 @@ export class TagImportS7Component {
             const rawType = (m[3] || '').trim();
             const s7type = rawType.toLowerCase();
             if (m[4]) { // arrays are out of scope in v1
-                this.rows.push({ name: this.qualifiedName(structStack, name), fuxaType: '', address: '', offsetText: '', status: 'invalid', message: this.translate.instant('device.import-err-array') });
+                this.rows.push({ name: this.qualifiedName(structStack, name), fuxaType: '', address: '', offsetText: '', status: 'invalid', selected: false, message: this.translate.instant('device.import-err-array') });
                 continue;
             }
             if (s7type === 'struct') {
@@ -182,7 +183,7 @@ export class TagImportS7Component {
             }
             const def = TYPE_MAP[s7type];
             if (!def) {
-                this.rows.push({ name: this.qualifiedName(structStack, name), fuxaType: '', address: '', offsetText: '', status: 'invalid', message: this.translate.instant('device.import-err-type', { type: rawType }) });
+                this.rows.push({ name: this.qualifiedName(structStack, name), fuxaType: '', address: '', offsetText: '', status: 'invalid', selected: false, message: this.translate.instant('device.import-err-type', { type: rawType }) });
                 continue;
             }
             const tagName = this.qualifiedName(structStack, name);
@@ -255,19 +256,28 @@ export class TagImportS7Component {
     private pushRow(name: string, fuxaType: string, address: string, offsetText: string) {
         const cleanName = String(name).replace(/^"|"$/g, '').trim();
         if (!fuxaType || !address) {
-            this.rows.push({ name: cleanName, fuxaType: fuxaType || '', address, offsetText, status: 'invalid', message: this.translate.instant('device.import-err-unknown') });
+            this.rows.push({ name: cleanName, fuxaType: fuxaType || '', address, offsetText, status: 'invalid', selected: false, message: this.translate.instant('device.import-err-unknown') });
             return;
         }
         if (cleanName.includes('@')) {
-            this.rows.push({ name: cleanName, fuxaType, address, offsetText, status: 'invalid', message: this.translate.instant('device.import-err-at') });
+            this.rows.push({ name: cleanName, fuxaType, address, offsetText, status: 'invalid', selected: false, message: this.translate.instant('device.import-err-at') });
             return;
         }
         const isDup = this.existingAddresses.has(this.normAddr(address)) || this.existingNames.has(cleanName.toLowerCase());
-        this.rows.push({ name: cleanName, fuxaType, address, offsetText, status: isDup ? 'duplicate' : 'new' });
+        this.rows.push({ name: cleanName, fuxaType, address, offsetText, status: isDup ? 'duplicate' : 'new', selected: !isDup });
     }
 
     get newCount(): number {
         return this.rows.filter((r) => r.status === 'new').length;
+    }
+
+    get selectedCount(): number {
+        return this.selectedRows().length;
+    }
+
+    get allVisibleSelected(): boolean {
+        const visible = this.visibleRows().filter((r) => r.status === 'new');
+        return visible.length > 0 && visible.every((r) => r.selected !== false);
     }
 
     visibleRows(): ImportRow[] {
@@ -275,12 +285,24 @@ export class TagImportS7Component {
         return p ? this.rows.filter((r) => r.name.toLowerCase().startsWith(p)) : this.rows;
     }
 
+    selectedRows(): ImportRow[] {
+        const p = this.prefixFilter.trim().toLowerCase();
+        return this.rows.filter((r) => r.status === 'new' && r.selected !== false && (!p || r.name.toLowerCase().startsWith(p)));
+    }
+
+    toggleVisible(checked: boolean) {
+        for (const r of this.visibleRows()) {
+            if (r.status === 'new') {
+                r.selected = checked;
+            }
+        }
+    }
+
     add() {
         if (!this.isValidDb) {
             return;
         }
-        const p = this.prefixFilter.trim().toLowerCase();
-        const selected = this.rows.filter((r) => r.status === 'new' && (!p || r.name.toLowerCase().startsWith(p)));
+        const selected = this.selectedRows();
         const tags: Tag[] = selected.map((r) => {
             const tag = new Tag(Utils.getGUID(TAG_PREFIX));
             tag.name = r.name;

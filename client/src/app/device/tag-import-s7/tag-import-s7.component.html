@@ -23,7 +23,7 @@
         </div>
 
         <div class="import-info" *ngIf="fileName">
-            <span>{{ fileName }} · {{ rows.length }} variáveis · <b class="ok">{{ newCount }} novas</b></span>
+            <span>{{ fileName }} · {{ 'device.import-summary' | translate: { total: rows.length, selected: selectedCount } }}</span>
         </div>
         <div class="import-error" *ngIf="parseError">{{ parseError }}</div>
 
@@ -31,6 +31,12 @@
             <table class="import-table">
                 <thead>
                     <tr>
+                        <th class="import-check">
+                            <input type="checkbox" [checked]="allVisibleSelected" [disabled]="newCount === 0"
+                                (change)="toggleVisible($event.target.checked)"
+                                [attr.aria-label]="'device.import-toggle-all' | translate"
+                                [matTooltip]="'device.import-toggle-all' | translate">
+                        </th>
                         <th>{{'device.list-name' | translate}}</th>
                         <th>{{'device.list-type' | translate}}</th>
                         <th>{{'device.list-address' | translate}}</th>
@@ -39,6 +45,10 @@
                 </thead>
                 <tbody>
                     <tr *ngFor="let r of visibleRows()" [ngClass]="r.status">
+                        <td class="import-check">
+                            <input type="checkbox" [checked]="r.status === 'new' && r.selected !== false" [disabled]="r.status !== 'new'"
+                                (change)="r.selected = $event.target.checked" [attr.aria-label]="r.name">
+                        </td>
                         <td>{{ r.name }}</td>
                         <td>{{ r.fuxaType || '—' }}</td>
                         <td>{{ r.address || '—' }}</td>
@@ -57,8 +67,8 @@
 
     <div mat-dialog-actions class="dialog-action">
         <button mat-raised-button (click)="cancel()">{{'dlg.cancel' | translate}}</button>
-        <button mat-raised-button color="primary" [disabled]="newCount === 0" (click)="add()">
-            {{'device.import-add' | translate}} ({{ newCount }})
+        <button mat-raised-button color="primary" [disabled]="selectedCount === 0" (click)="add()">
+            {{'device.import-add' | translate}} ({{ selectedCount }})
         </button>
     </div>
 </div>
