@@ -9,7 +9,8 @@ import { HmiService } from '../../../_services/hmi.service';
 @Component({
     selector: 'app-tag-property-edit-generic-ethernetip',
     templateUrl: './tag-property-edit-generic-ethernetip.component.html',
-    styleUrls: ['./tag-property-edit-generic-ethernetip.component.scss']
+    styleUrls: ['./tag-property-edit-generic-ethernetip.component.scss'],
+    standalone: false
 })
 export class TagPropertyEditGenericEthernetIPComponent implements OnInit, OnDestroy {
     @Output() result = new EventEmitter<any>();

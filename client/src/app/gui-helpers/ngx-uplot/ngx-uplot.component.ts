@@ -38,7 +38,8 @@ const STATE_LANE_HEIGHT = 48;
 @Component({
     selector: 'ngx-uplot',
     templateUrl: './ngx-uplot.component.html',
-    styleUrls: ['./ngx-uplot.component.css']
+    styleUrls: ['./ngx-uplot.component.css'],
+    standalone: false
 })
 export class NgxUplotComponent implements OnInit, OnDestroy {
 
