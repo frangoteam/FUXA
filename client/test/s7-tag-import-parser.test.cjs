@@ -177,3 +177,25 @@ test('all new rows start selected and unchecking excludes them from the import',
     component.toggleVisible(true);
     assert.equal(component.selectedCount, 3);
 });
+
+test('a nested struct is padded to an even length and byte members keep their offset', () => {
+    const { component } = parse(`DATA_BLOCK "DB1"
+{ S7_Optimized_Access := 'FALSE' }
+   STRUCT
+      A : Struct
+         B : Struct
+            f : Bool;
+         END_STRUCT;
+         g : Byte;
+      END_STRUCT;
+      h : Bool;
+      i : Byte;
+   END_STRUCT;`);
+    assert.equal(component.parseError, '');
+    assert.deepEqual(rows(component), [
+        ['A.B.f', 'Bool', 'DB1.DBX0.0', 'new'],
+        ['A.g', 'Byte', 'DB1.DBB2', 'new'],
+        ['h', 'Bool', 'DB1.DBX4.0', 'new'],
+        ['i', 'Byte', 'DB1.DBB5', 'new']
+    ]);
+});
