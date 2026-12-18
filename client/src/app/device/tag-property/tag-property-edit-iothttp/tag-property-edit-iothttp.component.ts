@@ -5,7 +5,8 @@ import { MAT_DIALOG_DATA as MAT_DIALOG_DATA, MatDialogRef as MatDialogRef } from
 @Component({
     selector: 'app-tag-property-edit-iothttp',
     templateUrl: './tag-property-edit-iothttp.component.html',
-    styleUrls: ['./tag-property-edit-iothttp.component.css']
+    styleUrls: ['./tag-property-edit-iothttp.component.css'],
+    standalone: false
 })
 export class TagPropertyEditIothttpComponent implements OnInit {
 

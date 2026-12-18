@@ -15,9 +15,10 @@ import { PermissionData, PermissionDialogComponent, hasPermissionForMode } from 
 import { SettingsService } from '../../_services/settings.service';
 
 @Component({
-	selector: 'app-device-property',
-	templateUrl: './device-property.component.html',
-	styleUrls: ['./device-property.component.scss']
+    selector: 'app-device-property',
+    templateUrl: './device-property.component.html',
+    styleUrls: ['./device-property.component.scss'],
+    standalone: false
 })
 export class DevicePropertyComponent implements OnInit, OnDestroy {
 

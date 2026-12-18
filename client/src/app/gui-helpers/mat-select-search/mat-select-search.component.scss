@@ -1,33 +1,28 @@
 $mat-menu-side-padding: 16px !default;
-$scrollbar-width: 10px;
 $clear-button-width: 20px;
-$multiple-check-width: 33px;
 
 .mat-select-search-hidden {
-    visibility: hidden;
+    display: none;
 }
+/* sticky header inside the scrolling panel: full panel width, no horizontal overflow */
 .mat-select-search-inner {
-    position: absolute;
+    position: sticky;
     top: 0;
-    width: calc(100% + #{2 * 16px - $scrollbar-width});
+    width: 100%;
+    box-sizing: border-box;
     border-bottom: 1px solid #cccccc;
     background-color: var(--workPanelBackground);
     z-index: 100;
-    &.mat-select-search-inner-multiple {
-        width: calc(
-            100% + #{2 * 16px - $scrollbar-width +
-                $multiple-check-width}
-        );
-    }
 }
 
 ::ng-deep .mat-select-search-panel {
-    /* allow absolute positioning relative to outer options container */
     transform: none !important;
     max-height: 350px;
+    overflow-x: hidden;
 }
 
 .mat-select-search-input {
+    width: 100%;
     padding: 16px;
     padding-right: 16px + $clear-button-width;
     box-sizing: border-box;
