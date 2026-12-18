@@ -137,15 +137,20 @@ function BACNETclient(_data, _logger, _events, _runtime) {
     // Next function wraps the API client.readPropertyMultiple call into a Promise
     // and handles the callbacks with resolve and reject.
     // https://stackoverflow.com/questions/5010288/how-to-make-a-function-wait-until-a-callback-has-been-called-using-node-js
-    this.apiFunctionWrapper = function (deviceAddress, requestArray) {
-        return new Promise((resolve, reject) => {
-            client.readPropertyMultiple(deviceAddress, requestArray, async (err, value) => {
-                if (err) {
-                    reject(err);
-                }
-                resolve(value);
+    this.apiFunctionWrapper = async function (deviceAddress, requestArray) {
+        const BATCH_SIZE = 20;
+        const values = [];
+        for (let i = 0; i < requestArray.length; i += BATCH_SIZE) {
+            const batch = requestArray.slice(i, i + BATCH_SIZE);
+            const response = await new Promise((resolve, reject) => {
+                client.readPropertyMultiple(deviceAddress, batch, (err, value) => err ? reject(err) : resolve(value));
             });
-        });
+            if (!response || !response.values) {
+                return response;
+            }
+            values.push(...response.values);
+        }
+        return { values };
     }
 
     /**
