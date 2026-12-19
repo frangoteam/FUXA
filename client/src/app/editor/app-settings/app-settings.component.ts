@@ -6,7 +6,9 @@ import { DiagnoseService } from '../../_services/diagnose.service';
 import { TranslateService } from '@ngx-translate/core';
 import { ToastrService } from 'ngx-toastr';
 
-import { AlarmsRetentionType, AppSettings, DaqStore, DaqStoreRetentionType, DaqStoreType, MailMessage, SmtpSettings, StoreCredentials, LogsSettings, AlarmsSettings } from '../../_models/settings';
+import { PluginService } from '../../_services/plugin.service';
+
+import { AlarmsRetentionType, AppSettings, DaqStore, DaqStorePlugins, DaqStoreRetentionType, DaqStoreType, MailMessage, SmtpSettings, StoreCredentials, LogsSettings, AlarmsSettings } from '../../_models/settings';
 import { Utils } from '../../_helpers/utils';
 import { APP_LANGUAGES } from '../../_models/language';
 
@@ -48,11 +50,14 @@ export class AppSettingsComponent implements OnInit {
     alarmsRetationType = AlarmsRetentionType;
     logsRetationType = DaqStoreRetentionType;
     influxDB18 = Utils.getEnumKey(DaqStoreType, DaqStoreType.influxDB18);
+    /** installed plugin names, null until loaded or if the list is not available */
+    installedPlugins: Set<string> = null;
 
     constructor(private settingsService: SettingsService,
         private diagnoseService: DiagnoseService,
         private translateService: TranslateService,
         private toastr: ToastrService,
+        private pluginService: PluginService,
         public dialogRef: MatDialogRef<AppSettingsComponent>) { }
 
     ngOnInit() {
@@ -107,6 +112,22 @@ export class AppSettingsComponent implements OnInit {
             this.settings.swaggerEnabled = false;
         }
         this.originalSwaggerEnabled = this.settings.swaggerEnabled;
+        this.pluginService.getPlugins().subscribe(plugins => {
+            this.installedPlugins = new Set((plugins || []).filter(plugin => plugin.current).map(plugin => plugin.name));
+        }, err => {
+            console.error('get plugins', err);
+        });
+    }
+
+    /** DAQ store plugin required by the type (enum key), if any */
+    getDaqStorePlugin(typeKey: string): string {
+        return DaqStorePlugins[typeKey];
+    }
+
+    /** a DAQ store type with a plugin can be selected only when the plugin is installed */
+    isDaqStoreAvailable(typeKey: string): boolean {
+        const plugin = DaqStorePlugins[typeKey];
+        return !plugin || !!this.installedPlugins?.has(plugin);
     }
 
     onNoClick() {
