@@ -205,10 +205,6 @@ async function notifyEventStates(schedulerId, schedulerData) {
             const schedules = schedulerData.schedules?.[device.name] || [];
 
             schedules.forEach((event, eventIndex) => {
-                const dayNumbers = event.days
-                    .map((enabled, index) => enabled ? index : null)
-                    .filter(day => day !== null);
-
                 const eventData = {
                     label: event.label || `${device.name}_${event.startTime}${event.eventMode ? '_Event_' + event.duration + 's' : '-' + event.endTime}`,
                     startTime: event.startTime,
@@ -221,7 +217,7 @@ async function notifyEventStates(schedulerId, schedulerData) {
                     id: event.id
                 };
 
-                checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, dayNumbers);
+                checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, event);
             });
         }
     } catch (error) {
@@ -535,18 +531,25 @@ async function createEventJob(schedulerId, device, event, eventIndex) {
         }
 
         if (!isEventMode) {
+            const overnight = endHour * 60 + endMin < startHour * 60 + startMin;
             const endRule = new schedule.RecurrenceRule();
-            if (isMonthMode) {
+            if (!isMonthMode) {
+                endRule.dayOfWeek = overnight ? dayNumbers.map(day => (day + 1) % 7) : dayNumbers;
+            } else if (!overnight) {
                 endRule.month = monthNumbers;
                 endRule.date = dayOfMonthNumbers;
-            } else {
-                endRule.dayOfWeek = dayNumbers;
             }
             endRule.hour = endHour;
             endRule.minute = endMin;
 
             try {
-                endJob = schedule.scheduleJob(endRule, async () => {
+                endJob = schedule.scheduleJob(endRule, async (fireDate) => {
+                    const startDate = overnight ? previousDay(fireDate) : fireDate;
+                    // Month lengths vary, so check the selected start date at the morning firing.
+                    if (isMonthMode && overnight && !isScheduledDay(event, startDate)) {
+                        return;
+                    }
+
                     await writeTagFromEvent(device.variableId, 0, `Event "${eventData.label}" ended`).catch(err => {
                         logger.error(`Error in END callback: ${err.message}`);
                     });
@@ -562,8 +565,7 @@ async function createEventJob(schedulerId, device, event, eventIndex) {
                     const willDelete = eventData.recurring === false;
                     let isLastDay = false;
                     if (willDelete) {
-                        const currentDay = new Date().getDay();
-                        isLastDay = await isLastDayOfWeekForEvent(dayNumbers, currentDay);
+                        isLastDay = await isLastDayOfWeekForEvent(dayNumbers, startDate.getDay());
                     }
 
                     // Only emit active:false if NOT deleting (deletion triggers scheduler:updated which refreshes UI)
@@ -658,14 +660,8 @@ async function createEventJob(schedulerId, device, event, eventIndex) {
 /**
  * Check if event should be active right now and notify clients
  */
-function checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, dayNumbers) {
+function checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, event) {
     try {
-        const now = new Date();
-        const currentDay = now.getDay();
-        const currentHour = now.getHours();
-        const currentMin = now.getMinutes();
-        const currentTimeInMinutes = currentHour * 60 + currentMin;
-
         if (eventData.eventMode === true) {
             if (!eventData.id) {
                 // Event has no ID, treat as inactive
@@ -710,34 +706,8 @@ function checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, da
             return;
         }
 
-        if (!dayNumbers.includes(currentDay)) {
-            if (runtime.io) {
-                runtime.io.emit(Events.IoEventTypes.SCHEDULER_ACTIVE, {
-                    schedulerId: schedulerId,
-                    deviceName: device.name,
-                    eventIndex: eventIndex,
-                    eventId: eventData.id,
-                    eventData: eventData,
-                    active: false
-                });
-            }
-            return;
-        }
-
         if (!eventData.endTime) {
             return;
-        }
-
-        const [startHour, startMin] = eventData.startTime.split(':').map(Number);
-        const [endHour, endMin] = eventData.endTime.split(':').map(Number);
-        const startTimeInMinutes = startHour * 60 + startMin;
-        const endTimeInMinutes = endHour * 60 + endMin;
-
-        let isActive = false;
-        if (endTimeInMinutes > startTimeInMinutes) {
-            isActive = currentTimeInMinutes >= startTimeInMinutes && currentTimeInMinutes < endTimeInMinutes;
-        } else {
-            isActive = currentTimeInMinutes >= startTimeInMinutes || currentTimeInMinutes < endTimeInMinutes;
         }
 
         if (runtime.io) {
@@ -747,7 +717,7 @@ function checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, da
                 eventIndex: eventIndex,
                 eventId: eventData.id,
                 eventData: eventData,
-                active: isActive
+                active: isTimerActive(event, new Date())
             });
         }
     } catch (error) {
@@ -951,54 +921,36 @@ function checkIfAnyEventActive(schedules) {
     }
 
     const now = new Date();
-    const currentDay = now.getDay();
-    const currentMonth = now.getMonth(); // 0-11
-    const currentDate = now.getDate(); // 1-31
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    return schedules.some(event => isTimerActive(event, now));
+}
 
-    for (const event of schedules) {
-        // Check day-of-week mode
-        if (!event.monthMode && event.days && event.days.length > 0) {
-            if (event.days[currentDay] !== true) {
-                continue;
-            }
-        }
-        // Check month mode
-        else if (event.monthMode && event.months && event.daysOfMonth) {
-            if (event.months[currentMonth] !== true || event.daysOfMonth[currentDate - 1] !== true) {
-                continue;
-            }
-        }
-        else {
-            continue;
-        }
+function previousDay(date) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
+}
 
-        if (event.eventMode === true) {
-            continue;
-        }
+function isScheduledDay(event, date) {
+    if (event.monthMode) {
+        return event.months?.[date.getMonth()] === true && event.daysOfMonth?.[date.getDate() - 1] === true;
+    }
+    return event.days?.[date.getDay()] === true;
+}
 
-        if (!event.endTime) {
-            continue;
-        }
-
-        const [startHour, startMin] = event.startTime.split(':').map(Number);
-        const [endHour, endMin] = event.endTime.split(':').map(Number);
-        const startMinutes = startHour * 60 + startMin;
-        const endMinutes = endHour * 60 + endMin;
-
-        let inRange = false;
-        if (endMinutes < startMinutes) {
-            inRange = currentMinutes >= startMinutes || currentMinutes < endMinutes;
-        } else {
-            inRange = currentMinutes >= startMinutes && currentMinutes < endMinutes;
-        }
-
-        if (inRange) {
-            return true;
-        }
+function isTimerActive(event, now) {
+    if (event.eventMode === true || !event.startTime || !event.endTime) {
+        return false;
     }
 
-    return false;
+    const [startHour, startMin] = event.startTime.split(':').map(Number);
+    const [endHour, endMin] = event.endTime.split(':').map(Number);
+    const startMinutes = startHour * 60 + startMin;
+    const endMinutes = endHour * 60 + endMin;
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+    if (endMinutes < startMinutes) {
+        return (currentMinutes >= startMinutes && isScheduledDay(event, now)) ||
+            (currentMinutes < endMinutes && isScheduledDay(event, previousDay(now)));
+    }
+    return currentMinutes >= startMinutes && currentMinutes < endMinutes && isScheduledDay(event, now);
 }
 
 /**
