@@ -213,3 +213,59 @@ describe('GET /api/project - IoTHTTP viewer sanitization', () => {
             .to.equal('{"token":"{token}","value":{value}}');
     });
 });
+
+describe('GET /api/project - built-in admin removed or demoted', () => {
+    let server;
+
+    before(async () => {
+        const chai = await import('chai');
+        expect = chai.expect;
+    });
+
+    afterEach(done => {
+        server.close(done);
+    });
+
+    // token of the built-in admin issued before the change: the JWT still says admin/-1,
+    // the permission from the current user store (checkGroupsFnc) does not
+    async function startServer(permission) {
+        const runtime = {
+            settings: { secureEnabled: true },
+            project: { getProject: async () => makeProject() },
+            logger: { error() { } }
+        };
+        const secureFnc = (req, res, next) => {
+            req.userId = 'admin';
+            req.userGroups = ADMIN_PERMISSION;
+            req.isAuthenticated = true;
+            next();
+        };
+        projectsApi.init(runtime, secureFnc, () => permission);
+
+        const app = express();
+        app.use(projectsApi.app());
+        server = await new Promise(resolve => {
+            const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+        });
+    }
+
+    for (const [label, permission] of [['removed', null], ['demoted', 0]]) {
+        it(`sanitizes the project for a ${label} built-in admin`, async () => {
+            await startServer(permission);
+
+            const response = await getJson(server, '/api/project');
+
+            expect(response.statusCode).to.equal(200);
+            expect(response.body.devices['dev-1'].property.headers).to.equal(undefined);
+        });
+    }
+
+    it('keeps the full project for the current built-in admin', async () => {
+        await startServer(ADMIN_PERMISSION);
+
+        const response = await getJson(server, '/api/project');
+
+        expect(response.statusCode).to.equal(200);
+        expect(response.body.devices['dev-1'].property.headers).to.equal('{"X-Token":"secret-header"}');
+    });
+});

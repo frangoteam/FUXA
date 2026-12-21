@@ -335,7 +335,9 @@ function _isAdminRequest(req, permission) {
     if (authJwt.isGuestUser(req.userId, req.userGroups)) {
         return false;
     }
-    return req.userId === 'admin' || authJwt.haveAdminPermission(permission);
+    // only the permission from the current user store (checkGroupsFnc), never the
+    // username: a removed or demoted built-in admin keeps an unexpired token
+    return authJwt.haveAdminPermission(permission);
 }
 
 function _sanitizeProjectForViewer(project, permission) {
