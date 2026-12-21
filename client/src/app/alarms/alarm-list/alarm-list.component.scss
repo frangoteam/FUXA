@@ -73,13 +73,8 @@
     }
 
     .mat-row {
-        min-height: 34px;
-
-        button.mat-mdc-icon-button {
-            // The global dark theme fixes icon buttons at 40px with !important.
-            width: 32px !important;
-            height: 32px !important;
-        }
+        min-height: 40px;
+        height: 43px !important;
     }
 
     .mat-cell {
