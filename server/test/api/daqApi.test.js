@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const express = require('express');
 const daqApi = require('../../api/daq');
+const tagPermission = require('../../runtime/devices/tag-permission');
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 const MAX_RANGE = SIX_HOURS * 744;
@@ -17,6 +18,7 @@ function request(server, query) {
             response.on('data', chunk => { body += chunk; });
             response.on('end', () => resolve({
                 statusCode: response.statusCode,
+                headers: response.headers,
                 body: body ? JSON.parse(body) : null
             }));
         }).on('error', reject);
@@ -116,5 +118,39 @@ describe('DAQ REST API history limits', () => {
         assert.deepEqual(response.body, [[42]]);
         assert.deepEqual(currentValueCalls, [['tag-a', true]]);
         assert.deepEqual(calls, []);
+    });
+
+    describe('with tag read permission', () => {
+        before(() => {
+            tagPermission.init({ settings: { secureEnabled: true, userRole: false } });
+            tagPermission.rebuild({ dev: { id: 'dev', tags: {
+                'tag-b': { id: 'tag-b', permission: 4 << 8 },
+                'ns=2;s=C': { id: 'ns=2;s=C', permission: 4 << 8 }
+            } } });
+        });
+
+        after(() => {
+            tagPermission.rebuild({});
+            tagPermission.init(undefined);
+        });
+
+        it('returns not authorized tags empty with header instead of an error', async () => {
+            const history = await request(server, { sids: ['tag-a', 'tag-b', 'ns=2;s=C'], from: 1000, to: 2000 });
+            assert.equal(history.statusCode, 200);
+            assert.deepEqual(JSON.parse(decodeURIComponent(history.headers['x-fuxa-unauthorized'])), { read: ['tag-b', 'ns=2;s=C'] });
+            assert.deepEqual(history.body, [[{ sid: 'tag-a', from: 1000, to: 2000 }], [], []]);
+            assert.deepEqual(calls.map(call => call[0]), ['tag-a']);
+
+            const current = await request(server, { sids: ['tag-b', 'tag-a'], from: 5000, to: 5000 });
+            assert.equal(current.statusCode, 200);
+            assert.deepEqual(JSON.parse(decodeURIComponent(current.headers['x-fuxa-unauthorized'])), { read: ['tag-b'] });
+            assert.deepEqual(current.body, [[], [42]]);
+        });
+
+        it('does not set the header when all tags are authorized', async () => {
+            const response = await request(server, { sids: ['tag-a'], from: 1000, to: 2000 });
+            assert.equal(response.statusCode, 200);
+            assert.equal(response.headers['x-fuxa-unauthorized'], undefined);
+        });
     });
 });

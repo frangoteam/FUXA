@@ -277,4 +277,32 @@ describe('S7 nodes7 driver', () => {
         assert.equal(await instance.setValue('A', 11), false);
         assert.ok(logger.lines.some((l) => l.level === 'error' && l.msg.includes('setValue error')));
     });
+
+    it('coerces Bool tags to a real boolean before writing', async () => {
+        const { instance, data } = makeDriver({
+            BIT: { address: 'DB1.DBX0.0', type: 'Bool' },
+            INT: { address: 'DB1.DBW2', type: 'Int' }
+        });
+        instance.load(data);
+        const fake = FakeNodeS7.lastInstance;
+        fake.isoConnectionState = 4;
+
+        // nodes7 writes a bit with `theItem.writeValue === true`, so a numeric 1 (or
+        // the string "1") would be stored as 0 and the bit would silently stay false.
+        assert.equal(await instance.setValue('BIT', 1), true);
+        assert.deepEqual(fake.lastWrite.values, [true]);
+
+        assert.equal(await instance.setValue('BIT', '1'), true);
+        assert.deepEqual(fake.lastWrite.values, [true]);
+
+        assert.equal(await instance.setValue('BIT', 0), true);
+        assert.deepEqual(fake.lastWrite.values, [false]);
+
+        assert.equal(await instance.setValue('BIT', true), true);
+        assert.deepEqual(fake.lastWrite.values, [true]);
+
+        // Tags that are not Bool keep the value untouched.
+        assert.equal(await instance.setValue('INT', 10), true);
+        assert.deepEqual(fake.lastWrite.values, [10]);
+    });
 });

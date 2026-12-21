@@ -24,6 +24,7 @@ const schedulerService = require('./scheduler/scheduler-service');
 const recipeStorage = require('./recipes/recipe-storage');
 const recipeService = require('./recipes/recipe-service');
 var jobs = require('./jobs');
+const tagPermission = require('./devices/tag-permission');
 
 var api;
 var settings
@@ -214,6 +215,12 @@ function init(_io, _api, _settings, _log, eventsMain) {
                         socket.emit(Events.IoEventTypes.DEVICE_VALUES, { cmd: 'set-unauthorized', var: message.var });
                         return;
                     }
+                    if (tagPermission.isActive() && !tagPermission.canWrite(getSocketPermission(socket), message.var.id)) {
+                        logger.warn(`${Events.IoEventTypes.DEVICE_VALUES}: tag write not authorized '${message.var.id}' from ${socket.userId || 'guest'}`);
+                        socket.emit(Events.IoEventTypes.DEVICE_VALUES, { cmd: 'set-unauthorized', var: message.var, unauthorized: { write: [message.var.id] } });
+                        return;
+                    }
+                    // permission already checked: no user context, to not propagate it to the driver timers/events
                     devices.setDeviceValue(message.var.source, message.var.id, message.var.value, message.fnc);
                 }
             } catch (err) {
@@ -286,6 +293,12 @@ function init(_io, _api, _settings, _log, eventsMain) {
         socket.on(Events.IoEventTypes.DAQ_QUERY, (msg) => {
             try {
                 if (msg && Array.isArray(msg.sids) && msg.sids.length) {
+                    // Not authorized tags are returned empty (no error, to keep the UI stable)
+                    // (only if tag permission is configured, otherwise null and as before)
+                    const deniedSids = tagPermission.isActive()
+                        ? tagPermission.getDeniedRead(getSocketPermission(socket), msg.sids)
+                        : null;
+                    const unauthorizedSids = deniedSids?.size ? deniedSids : null;
                     const TIME_CHUNK_SIZE = 6 * 60 * 60 * 1000;
                     const MAX_TIME_CHUNKS = 744; // Maximum query range: 186 days
                     const MAX_SIDS = 100;
@@ -311,17 +324,21 @@ function init(_io, _api, _settings, _log, eventsMain) {
                             try {
                                 var dbfncs = [];
                                 for (let i = 0; i < msg.sids.length; i++) {
-                                    dbfncs.push(daqstorage.getNodeValues(msg.sids[i], chunk.start, chunk.end));
+                                    dbfncs.push(unauthorizedSids?.has(msg.sids[i]) ? Promise.resolve([]) : daqstorage.getNodeValues(msg.sids[i], chunk.start, chunk.end));
                                 }
                                 const values = await Promise.all(dbfncs);
-                                socket.emit(Events.IoEventTypes.DAQ_RESULT, {
+                                const daqResult = {
                                     gid: msg.gid,
                                     result: values,
                                     chunk: {
                                         index: counter++,
                                         of: timeChunks.length
                                     }
-                                });
+                                };
+                                if (unauthorizedSids) {
+                                    daqResult.unauthorized = { read: Array.from(unauthorizedSids) };
+                                }
+                                socket.emit(Events.IoEventTypes.DAQ_RESULT, daqResult);
                             } catch (error) {
                                 logger.error(`${Events.IoEventTypes.DAQ_QUERY}: ${error.stack || error}`);
                                 socket.emit(Events.IoEventTypes.DAQ_ERROR, { gid: msg.gid, error });
@@ -431,6 +448,18 @@ function init(_io, _api, _settings, _log, eventsMain) {
                 socket.tagsClientSubscriptions = Array.isArray(tagsId)
                     ? tagsId.filter(id => typeof id === 'string')
                     : [];
+                // tag read permission: checked here, once for the subscription, the broadcast uses the result
+                socket.tagsReadFilter = null;
+                if (tagPermission.isActive()) {
+                    const readFilter = getSocketReadFilter(socket);
+                    // inform the client about the subscribed tags not authorized (their values are not sent)
+                    const deniedRead = readFilter.denied.size
+                        ? socket.tagsClientSubscriptions.filter(id => readFilter.denied.has(id))
+                        : [];
+                    if (deniedRead.length) {
+                        socket.emit(Events.IoEventTypes.DEVICE_VALUES, { cmd: 'unauthorized', unauthorized: { read: deniedRead } });
+                    }
+                }
                 if (message && message.sendLastValue) {
                     var adevs = devices.getDevicesValues();
                     for (var id in adevs) {
@@ -451,6 +480,12 @@ function init(_io, _api, _settings, _log, eventsMain) {
             try {
                 if (!isSocketWriteAuthorized(socket)) {
                     logger.warn(`${Events.IoEventTypes.DEVICE_ENABLE}: unauthorized enable attempt from ${socket.userId || 'guest'}`);
+                    return;
+                }
+                // device permission: checked here with the socket user (no user context, to not propagate it to the driver)
+                const device = tagPermission.isActive() ? project.getDevice(message.deviceName) : null;
+                if (device && !tagPermission.checkDevice(getSocketPermission(socket), device.id).write) {
+                    logger.warn(`${Events.IoEventTypes.DEVICE_ENABLE}: device '${message.deviceName}' not authorized for ${socket.userId || 'guest'}`);
                     return;
                 }
                 devices.enableDevice(message.deviceName, message.enable);
@@ -640,17 +675,25 @@ function updateDevice(event) {
 function updateDeviceValues(event) {
     try {
         //!TOFIX
+        // Tag read permission: no check here, each socket has its read filter computed at the subscription
+        const tagPermissionActive = tagPermission.isActive();
         if (settings.broadcastAll === false) {
+            const allTags = Object.values(event.values);
             Array.from(io.sockets.sockets.values()).forEach((socket) => {
                 // One malformed subscription must not stop the broadcast for
                 // all the other connected clients.
                 try {
-                    const subscriptions = Array.isArray(socket.tagsClientSubscriptions)
-                        ? socket.tagsClientSubscriptions
-                        : [];
-                    const tags = Object.values(event.values).filter((tag) => {
-                        return subscriptions.includes(tag.id);
-                    });
+                    let tags;
+                    if (tagPermissionActive) {
+                        // subscribed and readable tags
+                        const allowed = getSocketReadFilter(socket).allowed;
+                        tags = allTags.filter((tag) => allowed.has(tag.id));
+                    } else {
+                        const subscriptions = Array.isArray(socket.tagsClientSubscriptions)
+                            ? socket.tagsClientSubscriptions
+                            : [];
+                        tags = allTags.filter((tag) => subscriptions.includes(tag.id));
+                    }
                     socket.emit(Events.IoEventTypes.DEVICE_VALUES, {
                         id: event.id,
                         values: tagsToSend(tags)
@@ -658,6 +701,31 @@ function updateDeviceValues(event) {
                 } catch (err) {
                     logger.error(`${Events.IoEventTypes.DEVICE_VALUES}: ${err.message}`);
                 }
+            });
+        } else if (tagPermissionActive && tagPermission.hasRestrictedTags(event.id)) {
+            // device with restricted tags: group the sockets with the same not readable tags
+            // (same Set per user permission), one payload and one encoding per group
+            const groups = new Map();                   // denied Set => [socketId]
+            io.sockets.sockets.forEach((socket) => {
+                try {
+                    const denied = getSocketReadFilter(socket).denied;
+                    let group = groups.get(denied);
+                    if (!group) {
+                        group = [];
+                        groups.set(denied, group);
+                    }
+                    group.push(socket.id);
+                } catch (err) {
+                    logger.error(`${Events.IoEventTypes.DEVICE_VALUES}: ${err.message}`);
+                }
+            });
+            const allTags = Object.values(event.values);
+            groups.forEach((socketIds, denied) => {
+                const tags = denied.size ? allTags.filter((tag) => !denied.has(tag.id)) : allTags;
+                io.to(socketIds).emit(Events.IoEventTypes.DEVICE_VALUES, {
+                    id: event.id,
+                    values: tagsToSend(tags)
+                });
             });
         } else {
             io.emit(Events.IoEventTypes.DEVICE_VALUES, {
@@ -673,6 +741,28 @@ function updateDeviceValues(event) {
     } catch (err) {
         logger.error('Error updating device values: ' + err.message);
     }
+}
+
+/**
+ * Return the tag read filter of the socket: computed at the subscription and recomputed only
+ * if the permissions changed (version), never at the values change.
+ * { version, denied: Set of all not readable tags (shared per user permission), allowed: Set of subscribed readable tags }
+ * @param {*} socket
+ */
+function getSocketReadFilter(socket) {
+    const version = tagPermission.getVersion();
+    let filter = socket.tagsReadFilter;
+    if (!filter || filter.version !== version) {
+        const denied = tagPermission.getDeniedReadAll(getSocketPermission(socket));
+        const subscriptions = Array.isArray(socket.tagsClientSubscriptions) ? socket.tagsClientSubscriptions : [];
+        filter = {
+            version: version,
+            denied: denied,
+            allowed: new Set(denied.size ? subscriptions.filter((id) => !denied.has(id)) : subscriptions)
+        };
+        socket.tagsReadFilter = filter;
+    }
+    return filter;
 }
 
 function tagsToSend(tags) {

@@ -168,3 +168,14 @@ a.mat-mdc-icon-button .mat-mdc-focus-indicator {
   left: calc(50% - 15px) !important;  /* center for 30px */
   border-radius: 50%;
 }
+
+/* Dark snackbar (black background, white text), e.g. tags not authorized */
+.mat-mdc-snack-bar-container.fuxa-snack-dark {
+  --mdc-snackbar-container-color: #000;
+  --mdc-snackbar-supporting-text-color: #fff;
+  --mat-snack-bar-button-color: #fff;
+}
+
+.mat-mdc-snack-bar-container.fuxa-snack-dark .mat-mdc-snack-bar-label {
+  white-space: pre-line;
+}

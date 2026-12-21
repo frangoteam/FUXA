@@ -5,6 +5,12 @@
     <span>
         {{'gauges.property-map-variable' | translate}}
     </span>
+    <button mat-icon-button class="ml20" (click)="addAllTemplateVariables($event)">
+        <mat-icon>playlist_add</mat-icon>
+    </button>
+    <span>
+        {{'gauges.property-map-variable-add-all' | translate}}
+    </span>
     <div *ngFor="let variableMap of mapping;index as i">
         <flex-variable-map [data]="data" [view]="view" [value]="mapping[i]" [placeholders]="viewPlaceholders" (valueChange)="onChange()">
             <button style="float: right; margin-top: 7px;" mat-icon-button (click)="removeVariableMapping($event, i)"  matTooltip="{{'gauges.property-head-remove-mapvariable' | translate}}">

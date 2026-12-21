@@ -142,6 +142,7 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
             }, error => {
             });
             this.plugins.push(DeviceType.WebAPI);
+            this.plugins.push(DeviceType.IoTHTTP);
             this.plugins.push(DeviceType.MQTTclient);
             this.plugins.push(DeviceType.internal);
         } else {
@@ -471,7 +472,7 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
         let dialogRef = this.dialog.open(DevicePropertyComponent, {
             disableClose: true,
             panelClass: 'dialog-property',
-            width: '450px',
+            width: '500px',
             maxWidth: 'calc(100vw - 32px)',
             data: {
                 device: tempdevice, remove: toremove, exist: exist, availableType: this.plugins,
@@ -492,6 +493,22 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
                     device.type = tempdevice.type;
                     device.enabled = tempdevice.enabled;
                     device.polling = tempdevice.polling;
+                    // read/write permission of the device, optionally inherited by its tags
+                    if (tempdevice.permission) {
+                        device.permission = tempdevice.permission;
+                    } else {
+                        delete device.permission;
+                    }
+                    if (tempdevice.permissionRoles) {
+                        device.permissionRoles = tempdevice.permissionRoles;
+                    } else {
+                        delete device.permissionRoles;
+                    }
+                    if (tempdevice.permissionTags) {
+                        device.permissionTags = true;
+                    } else {
+                        delete device.permissionTags;
+                    }
                     if (this.appService.isClientApp || this.appService.isDemoApp) {
                         delete device.property;
                     }
@@ -526,6 +543,28 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
                         }
                         device.property.socketReuse = tempdevice.property.socketReuse;
                         device.property.forceFC16 = tempdevice.property.forceFC16;
+                        // IoTHTTP
+                        device.property.verifyTls = tempdevice.property.verifyTls;
+                        device.property.stream = tempdevice.property.stream;
+                        device.property.headers = tempdevice.property.headers;
+                        device.property.query = tempdevice.property.query;
+                        device.property.readBody = tempdevice.property.readBody;
+                        device.property.authMode = tempdevice.property.authMode;
+                        // IoTHTTP credentials are saved in the device security (setDevice), not here
+                        device.property.authHeader = tempdevice.property.authHeader;
+                        device.property.authQuery = tempdevice.property.authQuery;
+                        device.property.loginUrl = tempdevice.property.loginUrl;
+                        device.property.loginMethod = tempdevice.property.loginMethod;
+                        device.property.loginBody = tempdevice.property.loginBody;
+                        device.property.loginHeaders = tempdevice.property.loginHeaders;
+                        device.property.tokenFrom = tempdevice.property.tokenFrom;
+                        device.property.tokenPath = tempdevice.property.tokenPath;
+                        device.property.cookieName = tempdevice.property.cookieName;
+                        device.property.tokenInject = tempdevice.property.tokenInject;
+                        device.property.tokenHeader = tempdevice.property.tokenHeader;
+                        device.property.tokenQuery = tempdevice.property.tokenQuery;
+                        device.property.tokenBodyKey = tempdevice.property.tokenBodyKey;
+                        device.property.tokenRefreshMinutes = tempdevice.property.tokenRefreshMinutes;
                         if (tempdevice.property.timeout) {
                             device.property.timeout = parseInt(tempdevice.property.timeout);
                         } else {

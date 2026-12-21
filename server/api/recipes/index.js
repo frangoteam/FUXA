@@ -7,6 +7,7 @@ const authJwt = require('../jwt-helper');
 const crypto = require('crypto');
 const recipeUtils = require('../../runtime/recipes/recipe-utils');
 const recipeService = require('../../runtime/recipes/recipe-service');
+const tagPermission = require('../../runtime/devices/tag-permission');
 
 var runtime;
 var secureFnc;
@@ -279,7 +280,7 @@ module.exports = {
                     // observed BEFORE responding: the loser answers 409 instead of
                     // silently returning 202 and hanging its progress dialog.
                     var startError = null;
-                    runtime.recipeService.downloadRecipe(id).catch(err => {
+                    tagPermission.runAsUser(auth.permission, () => runtime.recipeService.downloadRecipe(id)).catch(err => {
                         runtime.logger.error('recipe download failed: ' + err);
                         if (err && err.message === 'Recipe execution already in progress') {
                             startError = err.message;
@@ -345,7 +346,7 @@ module.exports = {
                     // immediately-rejected start ("already in progress") answers
                     // 409 to the losing caller instead of a silent 202.
                     var startError = null;
-                    runtime.recipeService.uploadRecipe(id).catch(err => {
+                    tagPermission.runAsUser(auth.permission, () => runtime.recipeService.uploadRecipe(id)).catch(err => {
                         runtime.logger.error('recipe upload failed: ' + err);
                         if (err && err.message === 'Recipe execution already in progress') {
                             startError = err.message;

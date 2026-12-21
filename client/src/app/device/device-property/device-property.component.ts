@@ -11,6 +11,8 @@ import { DeviceType, DeviceSecurity, MessageSecurityMode, SecurityPolicy, Modbus
 import { Utils } from '../../_helpers/utils';
 import { DeviceEnipmoduleComponent } from '../device-enipmodule/device-enipmodule.component';
 import { ConfirmDialogComponent } from '../../gui-helpers/confirm-dialog/confirm-dialog.component';
+import { PermissionData, PermissionDialogComponent, hasPermissionForMode } from '../../gauges/gauge-property/permission-dialog/permission-dialog.component';
+import { SettingsService } from '../../_services/settings.service';
 
 @Component({
 	selector: 'app-device-property',
@@ -80,6 +82,68 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	methodType = ['GET'];//, 'POST'];
 	parserType = ['JSON'];//, 'CSV'];
 	hostInterfaces = [];
+	httpMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+	private iotBaseReadMethods = ['GET', 'POST'];
+
+	// Read methods offered for the IoTHTTP device: GET/POST only; a legacy value
+	// (PUT/PATCH/DELETE) saved by an earlier version stays visible.
+	get iotReadMethods(): string[] {
+		const method = this.data?.device?.property?.method;
+		return method && !this.iotBaseReadMethods.includes(method) ? [method, ...this.iotBaseReadMethods] : this.iotBaseReadMethods;
+	}
+
+	// IoTHTTP driver ready-made profiles
+	iotProfile = 'custom';
+	iotProfiles = ['custom', 'firebase', 'restToken', 'basic', 'oauth', 'apiKeyHeader'];
+
+	// Fields set by the profiles: a profile resets them first, so nothing is left over
+	// from the previous one (e.g. the Firebase query key with the API key header profile).
+	// Values typed by the user (token, user, password, API key, login URL, headers) are kept.
+	private iotProfileFields = ['authMode', 'authHeader', 'authQuery', 'loginMethod', 'loginBody',
+		'tokenFrom', 'tokenPath', 'tokenInject', 'tokenRefreshMinutes'];
+
+	applyIotProfile(profile: string) {
+		const p = this.data && this.data.device ? this.data.device.property : null;
+		// 'custom' keeps the current values, to edit them by hand.
+		if (!p || profile === 'custom') { return; }
+		this.iotProfileFields.forEach(field => p[field] = undefined);
+		if (profile === 'firebase') {
+			p.method = 'GET';
+			p.authMode = 'apiKey';
+			p.authQuery = 'auth';
+			p.headers = p.headers || '{"Accept":"application/json"}';
+		} else if (profile === 'restToken') {
+			p.method = 'GET';
+			p.authMode = 'bearer';
+		} else if (profile === 'basic') {
+			p.method = 'GET';
+			p.authMode = 'basic';
+		} else if (profile === 'oauth') {
+			p.method = 'GET';
+			p.authMode = 'login';
+			p.loginMethod = 'POST';
+			p.loginBody = '{"username":"{username}","password":"{password}"}';
+			p.tokenFrom = 'json';
+			p.tokenPath = 'access_token';
+			p.tokenInject = 'headerBearer';
+			p.tokenRefreshMinutes = 50;
+		} else if (profile === 'apiKeyHeader') {
+			p.method = 'GET';
+			p.authMode = 'apiKey';
+			p.authHeader = 'X-API-Key';
+		}
+	}
+
+	isValidJson(value: any): boolean {
+		if (!value || typeof value !== 'string') { return true; }
+		try { JSON.parse(value); return true; } catch (_e) { return false; }
+	}
+
+	get iotHeadersInvalid(): boolean { return !this.isValidJson(this.data?.device?.property?.headers); }
+	get iotQueryInvalid(): boolean { return !this.isValidJson(this.data?.device?.property?.query); }
+	get iotReadBodyInvalid(): boolean { return !this.isValidJson(this.data?.device?.property?.readBody); }
+	get iotLoginBodyInvalid(): boolean { return !this.isValidJson(this.data?.device?.property?.loginBody); }
+
 	modbusRtuOptionType = [ModbusOptionType.SerialPort, ModbusOptionType.RTUBufferedPort, ModbusOptionType.AsciiPort];
 	modbusTcpOptionType = [ModbusOptionType.TcpPort, ModbusOptionType.UdpPort, ModbusOptionType.TcpRTUBufferedPort, ModbusOptionType.TelnetPort];
 	modbusReuseModeType = ModbusReuseModeType;
@@ -114,6 +178,7 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		private dialog: MatDialog,
 		private translateService: TranslateService,
 		private appService: AppService,
+		private settingsService: SettingsService,
 		public dialogRef: MatDialogRef<DevicePropertyComponent>,
 		@Inject(MAT_DIALOG_DATA) public data: any) {
 		this.projectService = data.projectService;
@@ -192,7 +257,8 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		});
 		// check security
 		if (this.data.device.id && (this.data.device.type === DeviceType.OPCUA || this.data.device.type === DeviceType.MQTTclient
-			|| this.data.device.type === DeviceType.ODBC || this.data.device.type === DeviceType.SNMP)) {
+			|| this.data.device.type === DeviceType.ODBC || this.data.device.type === DeviceType.SNMP
+			|| this.data.device.type === DeviceType.IoTHTTP)) {
 			this.projectService.getDeviceSecurity(this.data.device.id).pipe(
 				delay(500)
 			).subscribe(result => {
@@ -482,6 +548,15 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 				};
 				return result;
 			}
+		} else if (this.data.device.type === DeviceType.IoTHTTP) {
+			// Always returned, also empty: a credential removed in the dialog must be
+			// removed from the storage too (an empty value is not saved).
+			return <DeviceSecurityGeneral>{
+				uid: this.security.username || '',
+				pwd: this.security.password || '',
+				token: this.security.token || '',
+				apiKey: this.security.apiKey || ''
+			};
 		}
 		return null;
 	}
@@ -495,6 +570,8 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 			this.security.clientId = value.clientId;
 			this.security.grant_type = value.gt;
 			this.security.privKey = value.privKey;
+			this.security.token = value.token;
+			this.security.apiKey = value.apiKey;
 			if (value.uid || value.pwd || value.clientId) {
 				this.panelProperty?.open();
 			}
@@ -519,6 +596,56 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 			return false;
 		}
 		return true;
+	}
+
+	/** Device permission (device operations, optionally inherited by its tags): not for internal devices, their tags exist only on client side */
+	canPermission() {
+		return this.data.device?.type !== this.deviceType.internal;
+	}
+
+	hasPermission(): boolean {
+		return hasPermissionForMode(this.data.device, this.settingsService.getSettings()?.userRole);
+	}
+
+	/** Edit device read/write permission (groups or roles), optionally inherited by all its tags */
+	onEditPermission() {
+		const device = this.data.device;
+		let dialogRef = this.dialog.open(PermissionDialogComponent, {
+			position: { top: '60px' },
+			data: <PermissionData>{
+				permission: device.permission,
+				permissionRoles: device.permissionRoles ? {
+					show: device.permissionRoles.show ? [...device.permissionRoles.show] : null,
+					enabled: device.permissionRoles.enabled ? [...device.permissionRoles.enabled] : null
+				} : null,
+				applyToTags: !!device.permissionTags,
+				labels: {
+					title: 'device.list-device-permission',
+					show: 'dlg.tag-permission-read',
+					enabled: 'dlg.tag-permission-write'
+				}
+			}
+		});
+		dialogRef.afterClosed().subscribe((result: PermissionData) => {
+			if (result) {
+				if (result.permission) {
+					device.permission = result.permission;
+				} else {
+					delete device.permission;
+				}
+				if (result.permissionRoles?.show?.length || result.permissionRoles?.enabled?.length) {
+					device.permissionRoles = result.permissionRoles;
+				} else {
+					delete device.permissionRoles;
+				}
+				// saved only if enabled (default: permission only for the device operations)
+				if (result.applyToTags) {
+					device.permissionTags = true;
+				} else {
+					delete device.permissionTags;
+				}
+			}
+		});
 	}
 
 	canEnable() {
@@ -563,4 +690,6 @@ interface DeviceSecurityGeneral {
 	pkey: string;
 	caCert: string;
 	privKey: string;
+	token?: string;
+	apiKey?: string;
 }

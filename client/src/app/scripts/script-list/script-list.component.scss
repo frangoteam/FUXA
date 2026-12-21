@@ -88,7 +88,15 @@
         flex: 3 1 280px;
     }
     .mat-column-options {
-        flex: 0 0 60px;
+        flex: 0 0 100px;
+        justify-content: flex-end;
+    }
+
+    .permission mat-icon {
+        font-size: 20px;
+        width: 20px;
+        height: 20px;
+        opacity: 0.8;
     }
 
     .mat-column-remove {

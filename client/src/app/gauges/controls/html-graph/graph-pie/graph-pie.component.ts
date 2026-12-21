@@ -22,7 +22,7 @@ export class GraphPieComponent extends GraphBaseComponent implements OnInit, Aft
     };
 
     pieChartType: ChartType = 'pie';
-    barChartPlugins = [
+    pieChartPlugins = [
         DataLabelsPlugin
     ];
 
@@ -150,8 +150,8 @@ export class GraphPieComponent extends GraphBaseComponent implements OnInit, Aft
                 },
                 datalabels: {
                     display: true,
-                    anchor: 'end',
-                    align: 'end',
+                    anchor: 'center',
+                    align: 'center',
                     font: {
                         size: 12,
                     }

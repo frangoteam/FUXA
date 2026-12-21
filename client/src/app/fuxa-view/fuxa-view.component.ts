@@ -52,6 +52,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
     @Input() gaugesManager: GaugesManager;        // gauges.component
     @Input() parentcards: CardModel[];
     @Input() sourceDeviceId: string;
+    @Input() viewIdPrefix: string;
     @Output() onclose = new EventEmitter();
     @Output() ongoto: EventEmitter<string> = new EventEmitter();
     @Output() onpage: EventEmitter<PageNavigationRequest> = new EventEmitter();
@@ -213,6 +214,11 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
             this.viewLoaded = true;
             return;
         }
+        // prefix the gauge ids only for views bound with context variables (Panel, card, dialog),
+        // so instances of the same view bound to different tags don't conflict; views without mapping keep the project ids
+        if (this.viewIdPrefix && this.hasVariablesMapping()) {
+            view = FuxaViewComponent.scopeView(view, this.viewIdPrefix);
+        }
         try {
             if (!this.hmi) {
                 this.hmi = this.projectService.getHmi();
@@ -349,7 +355,7 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
                             }
                         }
                         // get the the last signal value in memory of gauge, is important that last one is the value (variableId)
-                        variables = variables.concat(this.gaugesManager.getBindSignalsValue(items[key]));
+                        variables = variables.concat(this.gaugesManager.getBindSignalsValue(items[key], sourceTags));
                         if (variables.length) {
                             let svgeles = FuxaViewComponent.getSvgElements(gaugeSetting.id);
                             for (let y = 0; y < svgeles.length; y++) {
@@ -867,6 +873,59 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         return view;
     }
 
+    /**
+     * true if the view is bound with at least one context variable
+     */
+    private hasVariablesMapping(): boolean {
+        return Array.isArray(this.variablesMapping) && this.variablesMapping.some(mapping => !!mapping?.from?.variableId);
+    }
+
+    /**
+     * return a copy of the view with gauge ids prefixed, to keep multiple instances of the same view (panels) unique
+     * @param view
+     * @param prefix
+     */
+    private static scopeView(view: View, prefix: string): View {
+        const scoped: View = JSON.parse(JSON.stringify(view));
+        const originalIds = new Set<string>(Object.keys(view.items ?? {}));
+
+        const newItems: any = {};
+        for (const key in scoped.items) {
+            if (!Object.prototype.hasOwnProperty.call(scoped.items, key)) {
+                continue;
+            }
+            const newKey = prefix + key;
+            const item: any = scoped.items[key];
+            if (!item) {
+                continue;
+            }
+            item.id = newKey;
+            item.property?.events?.forEach((evt: any) => {
+                if (evt?.actparam && originalIds.has(evt.actparam)) {
+                    evt.actparam = prefix + evt.actparam;
+                }
+                if (evt?.actoptions?.panelId && originalIds.has(evt.actoptions.panelId)) {
+                    evt.actoptions.panelId = prefix + evt.actoptions.panelId;
+                }
+            });
+            newItems[newKey] = item;
+        }
+        scoped.items = newItems;
+
+        if (scoped.svgcontent) {
+            // unique view id so instances of the same view don't share gauge bindings
+            scoped.id = prefix + view.id;
+            scoped.svgcontent = scoped.svgcontent
+                .replace(/(\s)id="([^"]+)"/g, (_m, sep, id) => originalIds.has(id) ? `${sep}id="${prefix}${id}"` : _m)
+                .replace(/(xlink:)?href="#([^"]+)"/g, (_m, xlink, id) =>
+                    originalIds.has(id) ? `${xlink ?? ''}href="#${prefix}${id}"` : _m)
+                .replace(/url\(#([^)]+)\)/g, (_m, id) =>
+                    originalIds.has(id) ? `url(#${prefix}${id})` : _m);
+        }
+
+        return scoped;
+    }
+
     private static getSvgElements(svgid: string) {
         let ele = document.getElementsByTagName('svg');
         let result = [];
@@ -928,7 +987,8 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
             disableDefaultClose: options.hideClose,
             gaugesManager: this.gaugesManager,
             sourceDeviceId: options.sourceDeviceId,
-            onPage: request => this.onPageRequest(request)
+            onPage: request => this.onPageRequest(request),
+            viewIdPrefix: Utils.getShortGUID('dlg_', '') + '-'
         };
         let dialogRef = this.fuxaDialog.open(FuxaViewDialogComponent, {
             panelClass: 'fuxa-dialog-property',
@@ -993,7 +1053,6 @@ export class FuxaViewComponent implements OnInit, AfterViewInit, OnDestroy {
         card.disableDefaultClose = options?.hideClose;
         card.sourceDeviceId = options?.sourceDeviceId;
         card.zIndex = this.nextZIndex();
-        console.log('index', card.zIndex);
         if (this.parentcards) {
             this.parentcards.push(card);
         } else {

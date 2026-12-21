@@ -496,6 +496,7 @@ export interface GaugePanelProperty {
     viewName: string;
     variableId: string;
     scaleMode: PropertyScaleModeType;
+    variablesMapping?: any[];
 }
 
 export enum PropertyScaleModeType {
@@ -728,6 +729,8 @@ export class DaqResult {
     gid: string;
     result: any;
     chunk?: DaqChunkType;
+    /** requested tags not authorized to read (returned empty) */
+    unauthorized?: { read?: string[] };
 }
 
 export interface DaqChunkType {

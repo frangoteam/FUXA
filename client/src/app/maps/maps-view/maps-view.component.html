@@ -10,7 +10,7 @@
     <div id="map" [ngStyle]="{'top.px': editMode ? 37 : 0}"></div>
 </div>
 
-<button #menuTrigger="matMenuTrigger" mat-button [matMenuTriggerFor]="contextMenu" class="hidden-trigger">
+<button #menuTrigger="matMenuTrigger" mat-button [matMenuTriggerFor]="contextMenu" [matMenuTriggerRestoreFocus]="false" class="hidden-trigger">
 </button>
 <mat-menu #contextMenu="matMenu" [overlapTrigger]="false">
     <ng-container *ngIf="!lastClickMarker">

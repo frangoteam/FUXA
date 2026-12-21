@@ -49,6 +49,10 @@ function registerRuntime(io, getNodeValues) {
         path, jsonwebtoken: jwt, './localization': { init },
         './storage/daqstorage': { init, getNodeValues }
     };
+    // tag permissions not in use: every check passes (the feature has its own tests)
+    dependencies['./devices/tag-permission'] = {
+        isActive: () => false, canRead: () => true, canWrite: () => true
+    };
     for (const name of ['devices', 'project', 'users', 'apikeys', 'plugins',
         'scheduler/scheduler-storage', 'scheduler/scheduler-service',
         'recipes/recipe-storage', 'recipes/recipe-service']) {

@@ -5,6 +5,7 @@
 var express = require("express");
 const authJwt = require('../jwt-helper');
 const utils = require('../../runtime/utils');
+const tagPermission = require('../../runtime/devices/tag-permission');
 
 const TIME_CHUNK_SIZE = 6 * 60 * 60 * 1000;
 const MAX_TIME_CHUNKS = 744; // Maximum history range: 186 days
@@ -44,6 +45,16 @@ module.exports = {
                             message: `sids must be an array containing at most ${maxSids} items`
                         });
                     }
+                    // Not authorized tags are returned empty (no error, to keep the UI stable),
+                    // the client is informed by header to notify the user
+                    // (only if tag permission is configured, otherwise null and as before)
+                    let unauthorizedSids = null;
+                    if (tagPermission.isActive()) {
+                        const denied = tagPermission.createDenied();
+                        denied.read = tagPermission.getDeniedRead(checkGroupsFnc(req), query.sids);
+                        tagPermission.setResponseHeader(res, denied);
+                        unauthorizedSids = denied.read.size ? denied.read : null;
+                    }
                     const isCurrentValues = query.to === query.from;
                     if (!Number.isFinite(query.from) || !Number.isFinite(query.to) ||
                         (!isCurrentValues && (query.from >= query.to ||
@@ -57,7 +68,7 @@ module.exports = {
                     var dbfncs = [];
                     if (isCurrentValues) {
                         for (let i = 0; i < query.sids.length; i++) {
-                            dbfncs.push([runtime.devices.getTagValue(query.sids[i], true)]);
+                            dbfncs.push(unauthorizedSids?.has(query.sids[i]) ? [] : [runtime.devices.getTagValue(query.sids[i], true)]);
                         }
                     }
                     if (query.to === query.from) {  // current values
@@ -70,6 +81,10 @@ module.exports = {
                             // unbounded SQLite result materialization across tags.
                             for (const sid of query.sids) {
                                 const tagValues = [];
+                                if (unauthorizedSids?.has(sid)) {
+                                    values.push(tagValues);
+                                    continue;
+                                }
                                 for (let chunkIndex = 0; chunkIndex < timeChunks.length; chunkIndex++) {
                                     const chunk = timeChunks[chunkIndex];
                                     // Storage ranges are inclusive; advance later chunks by 1 ms

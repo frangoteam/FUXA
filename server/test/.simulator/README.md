@@ -106,3 +106,54 @@ node bacnet-object-list-simulator.js --port 47808 --announce-to 127.0.0.1:47809 
 ```
 
 FUXA requires a non-internal IPv4 interface, so use the computer's LAN IPv4 address rather than `127.0.0.1`. Find it with `node -e "for (const [n, a] of Object.entries(require('os').networkInterfaces())) for (const i of a || []) if (i.family === 'IPv4' && !i.internal) console.log(n, i.address)"`. If that address is `192.168.1.25`, start the simulator with `node bacnet-object-list-simulator.js --host 192.168.1.25 --announce-to 192.168.1.25:47809 --device-id 321 --objects 500`, and set the FUXA BACnet connection address to `192.168.1.25:47809`. Here the address selects FUXA's local interface and port; the simulator sends its I-Am announcements to that endpoint. Then connect and browse device 321; discovery should fall back to indexed reads and show the generated objects. Add discovered objects as tags to exercise runtime polling and present values. If you change FUXA's local port, pass the corresponding destination with `--announce-to`. This test-only simulator binds to a local interface by default; only expose it to a test network when required.
+
+## IoTHTTP simulator
+
+`iothttp-simulator.js` is a dependency-free HTTP endpoint for testing the IoTHTTP driver: authentication modes, JSON path reads, writes in every body mode, login token renewal, and SSE streaming. It serves one data tree whose values change every second (`esp32.temperature`, `esp32.humidity`, `esp32.wifi.rssi`, `plc.counter`, `plc.tanks[n].level`) and that also holds writable values (`esp32.setpoint`, `esp32.relay`, `esp32.mode`, `esp32.name`, `plc.running`).
+
+From this directory, start it with:
+
+```sh
+node iothttp-simulator.js
+```
+
+It listens on `127.0.0.1:1890`. Options: `--host`, `--port` (or `PORT`), `--token-ttl <seconds>` for login tokens (default `60`), `--tick <ms>` for the update interval, and `--verbose` to log every request.
+
+The first path segment selects the authentication, so set it in the device address and use the same tag addresses with every mode:
+
+| Device address | FUXA authentication |
+|---|---|
+| `http://127.0.0.1:1890/open` | none |
+| `http://127.0.0.1:1890/bearer` | bearer, token `fuxa-token` |
+| `http://127.0.0.1:1890/basic` | basic, user `fuxa`, password `fuxa` |
+| `http://127.0.0.1:1890/apikey` | API key `fuxa-key`, header `X-API-Key` or query `apikey` |
+| `http://127.0.0.1:1890/firebase` | API key `fuxa-key` in query `auth` (Firebase profile); add `.json` to tag addresses, e.g. `/esp32.json` |
+| `http://127.0.0.1:1890/login` | login, user `fuxa`, password `fuxa`, login URL `/auth` |
+
+The login endpoint `POST /login/auth` expects `{"username":"fuxa","password":"fuxa"}` (the driver default). It returns the token as JSON (`access_token` and `token`), in the `X-Auth-Token` header and in the `authToken` cookie; with `?format=text` the body is the bare token. Protected requests accept it as `Authorization: Bearer`, `X-Token` header, `token` query, `authToken` body key, or `authToken` cookie, which covers every token source and injection mode. Start with `--token-ttl 10` to check that the driver logs in again after a 401. `GET /sim/reset-tokens` invalidates all tokens at once.
+
+Tag examples, all with tag address `/esp32` (or `/esp32.json` for Firebase):
+
+| JSON path | Write | Expected |
+|---|---|---|
+| `temperature` | none | changes every second, rises by 1.5 when the relay is on |
+| `$.wifi.rssi` | none | between -65 and -55 |
+| `setpoint` | POST, json-key, key `setpoint` | the written value; `temperature` follows it |
+| `mode` | PATCH, form, key `mode`, content type `application/x-www-form-urlencoded` | the written text |
+| `name` | PATCH, json-template `{"name": {value}}` | the written text |
+
+`/esp32/relay` with an empty JSON path and write PUT, raw, replaces the value at that path. Other read examples: `/plc` with `tanks[1].level`, and `/esp32?wrap=1` with an empty JSON path, which returns `{"value": ...}` to check the driver's default `value` extraction. For a POST read, set the tag read method to POST, the address to `/read`, and the device read body to `{"path": "esp32/temperature"}`.
+
+Writes change the tree: POST and PATCH merge a JSON object (or form fields) into the addressed node, PUT replaces it, and DELETE removes it. A POST/PATCH to an object node with a body that is not an object is rejected with 400, and so is an invalid JSON body sent as `application/json`. Every write and rejection is logged in the console.
+
+For streaming, enable the device's stream option. A `GET` with `Accept: text/event-stream` opens a Firebase-like stream: a first `put` event with `{"path": "/", "data": <node>}` and then `patch` events for every change below the node, including writes. The console logs every stream opened and closed, so duplicated connections are visible.
+
+Diagnostics and faults (no authentication):
+
+- `GET /sim`: the current tree, the open login sessions and the open streams.
+- `GET /sim/log`: the last 100 requests with headers and body.
+- `/fault/500` (or any status code, e.g. `/fault/404`), `/fault/slow?ms=10000` (answers late, to exercise the timeout), `/fault/flaky` (every third request fails with 503), and `/fault/text` (a plain-text number).
+
+To check how the device status behaves when the endpoint is not reachable, stop the simulator or set a port where nothing listens.
+
+This is a local test fixture, not a production API. It binds to localhost by default; use `--host 0.0.0.0` only when FUXA runs in another machine or container, and restrict access to the test network.

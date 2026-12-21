@@ -263,6 +263,70 @@ test('save through EditorComponent and reload through HtmlImageComponent preserv
     assert.equal(result.background, '#88bbdd');
 });
 
+test('XHTML controls in foreignObject survive import, resize and reload', async t => {
+    const page = await fixture(t, `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="160">
+        <foreignObject x="10" y="10" width="180" height="30"><input xmlns="http://www.w3.org/1999/xhtml" id="minInput" type="number" value="0"/></foreignObject>
+        <foreignObject x="10" y="50" width="180" height="30"><input xmlns="http://www.w3.org/1999/xhtml" id="maxInput" type="number" value="100"/></foreignObject>
+        <foreignObject x="10" y="90" width="180" height="30"><input xmlns="http://www.w3.org/1999/xhtml" id="enabled" type="checkbox"/></foreignObject>
+        <foreignObject x="10" y="130" width="180" height="30"><button xmlns="http://www.w3.org/1999/xhtml" id="apply">Apply</button></foreignObject>
+    </svg>`);
+    const result = await page.evaluate(() => {
+        const controls = root => Array.from(root.querySelectorAll('foreignObject > *'), element => element.id.split('_')[0]);
+        const stored = item => {
+            const svgDocument = new DOMParser().parseFromString(item.property.svgContent, 'image/svg+xml');
+            return { error: !!svgDocument.querySelector('parsererror'), controls: controls(svgDocument) };
+        };
+        const reload = () => {
+            editor.onSaveProject();
+            canvas.setSvgString(savedView.svgcontent);
+            const item = savedView.items.OXC_test;
+            HtmlImageComponent.initElement(item, false);
+            editor.currentView.items.OXC_test = item;
+            return { item, controls: controls(document.querySelector('[id^="D-OXC_"]')) };
+        };
+        const imported = stored(settings);
+        const firstLoad = reload();
+        HtmlImageComponent.resize(firstLoad.item);
+        const resized = stored(firstLoad.item);
+        const secondLoad = reload();
+        return { imported, firstLoad: firstLoad.controls, resized, secondLoad: secondLoad.controls };
+    });
+    const expected = ['minInput', 'maxInput', 'enabled', 'apply'];
+    assert.deepEqual(result.imported, { error: false, controls: expected });
+    assert.deepEqual(result.firstLoad, expected);
+    assert.deepEqual(result.resized, { error: false, controls: expected });
+    assert.deepEqual(result.secondLoad, expected);
+});
+
+test('a widget saved as innerHTML before #2783 loads its controls and is stored as XML again', async t => {
+    const page = await fixture(t, `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80">
+        <foreignObject x="10" y="10" width="180" height="30"><input xmlns="http://www.w3.org/1999/xhtml" id="minInput" type="number" value="0"/></foreignObject>
+        <foreignObject x="10" y="50" width="180" height="30"><button xmlns="http://www.w3.org/1999/xhtml" id="apply">Apply</button></foreignObject>
+    </svg>`);
+    const result = await page.evaluate(() => {
+        const controls = root => Array.from(root.querySelectorAll('foreignObject > *'), element => element.id.split('_')[0]);
+        const parses = content => !new DOMParser().parseFromString(content, 'image/svg+xml').querySelector('parsererror');
+        editor.onSaveProject();
+        canvas.setSvgString(savedView.svgcontent);
+        const item = savedView.items.OXC_test;
+        HtmlImageComponent.initElement(item, false);
+        // What older versions stored: the container's innerHTML, where <input> has no closing slash.
+        item.property.svgContent = document.querySelector('[id^="D-OXC_"]').innerHTML;
+        const legacyParses = parses(item.property.svgContent);
+        HtmlImageComponent.initElement(item, false);
+        return {
+            legacyParses,
+            controls: controls(document.querySelector('[id^="D-OXC_"]')),
+            storedParses: parses(item.property.svgContent),
+            storedControls: controls(new DOMParser().parseFromString(item.property.svgContent, 'image/svg+xml')),
+        };
+    });
+    assert.equal(result.legacyParses, false);
+    assert.deepEqual(result.controls, ['minInput', 'apply']);
+    assert.equal(result.storedParses, true);
+    assert.deepEqual(result.storedControls, ['minInput', 'apply']);
+});
+
 test('native shapes and explicitly selected widget children remain editable', async t => {
     const page = await fixture(t);
     const result = await page.evaluate(() => {
