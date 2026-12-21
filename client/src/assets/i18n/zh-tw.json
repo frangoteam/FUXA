@@ -1429,6 +1429,7 @@
     "bag.property-color": "顏色",
     "bag.property-fill": "填滿",
     "alarms.list-title": "警報器設定",
+    "alarms.list-no-matches": "沒有符合的警報",
     "alarms.list-name": "名稱",
     "alarms.list-device": "裝置/變數",
     "alarms.list-highhigh": "高高",
