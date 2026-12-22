@@ -171,6 +171,19 @@ describe('DAQ REST API history limits', () => {
             assert.deepEqual(current.body, [[], [42]]);
         });
 
+        it('does not return a restricted tag requested with an id that is not a string', async () => {
+            // ['tag-b'] is coerced to 'tag-b' by the storage and the device lookups
+            const history = await request(server, { sids: [['tag-b'], 'tag-a'], from: 1000, to: 2000 });
+            assert.equal(history.statusCode, 200);
+            assert.deepEqual(history.body, [[], [{ sid: 'tag-a', from: 1000, to: 2000 }]]);
+            assert.deepEqual(calls.map(call => call[0]), ['tag-a']);
+
+            const current = await request(server, { sids: [['tag-b'], { id: 'tag-b' }], from: 5000, to: 5000 });
+            assert.equal(current.statusCode, 200);
+            assert.deepEqual(current.body, [[], []]);
+            assert.deepEqual(currentValueCalls, []);
+        });
+
         it('does not set the header when all tags are authorized', async () => {
             const response = await request(server, { sids: ['tag-a'], from: 1000, to: 2000 });
             assert.equal(response.statusCode, 200);
