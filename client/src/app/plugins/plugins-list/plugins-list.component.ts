@@ -113,6 +113,8 @@ export class PluginsListComponent implements OnInit, OnDestroy {
             return 'storage';
         case PluginType.SNMP:
             return 'router';
+        case PluginType.IoTDB:
+            return 'storage';
         case PluginGroupType.Chart:
             return 'insert_chart';
         case PluginGroupType.Service:

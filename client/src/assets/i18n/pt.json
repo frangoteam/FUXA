@@ -1926,6 +1926,8 @@
     "dlg.app-settings-daqstore-organization": "Organização",
     "dlg.app-settings-daqstore-retention": "Retenção",
     "dlg.app-settings-daqstore-database": "Nome do banco de dados",
+    "dlg.app-settings-daqstore-plugin-required": "plugin necessário",
+    "dlg.app-settings-daqstore-plugin-missing": "O plugin {{value}} não está instalado: instale-o na página Plugins, caso contrário o DAQ usa SQLite.",
     "dlg.app-settings-daqstore-username": "Nome de usuário",
     "dlg.app-settings-daqstore-password": "Senha",
     "dlg.app-settings-user-group-label": "Tipo de autorização",
