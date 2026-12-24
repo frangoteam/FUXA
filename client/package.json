@@ -78,14 +78,14 @@
     "zone.js": "~0.14.10"
   },
   "devDependencies": {
-    "@angular-devkit/build-angular": "18.2.21",
+    "@angular-devkit/build-angular": "22.3.0",
     "@angular-eslint/builder": "18.4.3",
     "@angular-eslint/eslint-plugin": "18.4.3",
     "@angular-eslint/eslint-plugin-template": "18.4.3",
     "@angular-eslint/schematics": "18.4.3",
     "@angular-eslint/template-parser": "18.4.3",
     "@angular/cli": "18.2.21",
-    "@angular/compiler-cli": "18.2.14",
+    "@angular/compiler-cli": "22.3.2",
     "@angular/language-service": "18.2.14",
     "@types/codemirror": "^5.60.7",
     "@types/leaflet": "^1.9.16",
