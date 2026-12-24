@@ -11,7 +11,8 @@ import { Device } from '../../../../_models/device';
 @Component({
     selector: 'app-tag-property-snmp-scan',
     templateUrl: './tag-property-snmp-scan.component.html',
-    styleUrls: ['./tag-property-snmp-scan.component.scss']
+    styleUrls: ['./tag-property-snmp-scan.component.scss'],
+    standalone: false
 })
 export class TagPropertySnmpScanComponent implements OnInit, OnDestroy {
     @Output() result = new EventEmitter<TagPropertySnmpScanResult>();
