@@ -123,7 +123,7 @@ function ADSclient(_data, _logger, _events, _runtime) {
                             connected = true;
                             logger.warn(`'${data.name}' client reconnecting ... ${data.property.address}`, true);
                         });
-                        client.on("ads-client-error", function (err) {
+                        client.on("client-error", function (err) {
                             logger.error(`'${data.name}' error! ${err}`);
                         });
                     } else {
