@@ -48,7 +48,8 @@
                 [style.width.px]="columnsStyle[column]?.width ? columnsStyle[column].width : 'auto'"
                 [style.color]="columnsStyle[column]?.color ? columnsStyle[column].color : tableOptions.header?.color"
                 [style.textAlign]="columnsStyle[column]?.align ? columnsStyle[column].align : 'left'"
-                [style.fontSize.px]="tableOptions.header.fontSize">
+                [style.fontSize.px]="tableOptions.header.fontSize"
+                [style.fontFamily]="tableOptions.header.fontFamily">
                 {{ columnsStyle[column]?.label }}
             </th>
             <td *matCellDef="let element; index as i"
@@ -56,7 +57,8 @@
                 [ngStyle]="{
                     'width.px': columnsStyle[column].width,
                     'text-align': columnsStyle[column].align,
-                    'font-size.px': tableOptions.row.fontSize}">
+                    'font-size.px': tableOptions.row.fontSize,
+                    'font-family': tableOptions.row.fontFamily}">
                 <ng-container *ngIf="setOfSourceTableData; else stringValue">
                     {{element[column]}}
                 </ng-container>

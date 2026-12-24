@@ -66,6 +66,17 @@
                             (colorPickerChange)="onTableChanged()" />
                     </div>
                 </div>
+                <div class="block mt5">
+                    <div class="my-form-field" style="width: 160px">
+                        <span>{{'slider.property-font' | translate}}</span>
+                        <mat-select [(value)]="options.header.fontFamily" (selectionChange)="onTableChanged()">
+                            <mat-option [value]="null"></mat-option>
+                            <mat-option *ngFor="let font of fonts" [style.fontFamily]="font" [value]="font">
+                                {{font}}
+                            </mat-option>
+                        </mat-select>
+                    </div>
+                </div>
                 <div class="element-property-header">
                     <span>{{'table.property-row' | translate}}</span>
                 </div>
@@ -98,6 +109,17 @@
                             [cpPresetColors]="defaultColor" [cpOKButton]="true" [cpCancelButton]="true" [cpCancelButtonClass]="'cpCancelButtonClass'"
                             [cpCancelButtonText]="'Cancel'" [cpOKButtonText]="'OK'" [cpOKButtonClass]="'cpOKButtonClass'" style="width: 88px" [cpPosition]="'auto'"
                             (colorPickerChange)="onTableChanged()" />
+                    </div>
+                </div>
+                <div class="block mt5">
+                    <div class="my-form-field" style="width: 160px">
+                        <span>{{'slider.property-font' | translate}}</span>
+                        <mat-select [(value)]="options.row.fontFamily" (selectionChange)="onTableChanged()">
+                            <mat-option [value]="null"></mat-option>
+                            <mat-option *ngFor="let font of fonts" [style.fontFamily]="font" [value]="font">
+                                {{font}}
+                            </mat-option>
+                        </mat-select>
                     </div>
                 </div>
                 <div class="element-property-header">
