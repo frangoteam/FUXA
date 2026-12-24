@@ -9,6 +9,7 @@ import { TranslateService } from '@ngx-translate/core';
 import { TableType, TableCellType, TableCellAlignType, TableRangeType, GaugeTableProperty, GaugeEvent, GaugeEventType, GaugeEventActionType, TableColumn } from '../../../../_models/hmi';
 import { DataTableComponent } from '../data-table/data-table.component';
 import { TableCustomizerComponent, TableCustomizerType } from '../table-customizer/table-customizer.component';
+import { Define } from '../../../../_helpers/define';
 import { Utils } from '../../../../_helpers/utils';
 import { SCRIPT_PARAMS_MAP, Script } from '../../../../_models/script';
 import { ProjectService } from '../../../../_services/project.service';
@@ -38,6 +39,7 @@ export class TablePropertyComponent implements OnInit, OnDestroy {
     alignType = TableCellAlignType;
     lastRangeType = TableRangeType;
     defaultColor = Utils.defaultColor;
+    fonts = Define.fonts;
 
     private destroy$ = new Subject<void>();
     property: GaugeTableProperty;
