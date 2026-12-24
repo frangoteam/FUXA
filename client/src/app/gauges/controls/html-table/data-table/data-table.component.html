@@ -130,7 +130,8 @@
         </ng-container>
     </mat-table>
 </div>
-<div *ngIf="!isEditor && type === tableHistoryType" class="reload-btn" [style.top.px]="withToolbar ? 45 : 0">
+<div *ngIf="!isEditor && type === tableHistoryType" class="reload-btn" [style.top.px]="withToolbar ? 42 : 0"
+    [style.height.px]="tableOptions.header.show ? tableOptions.header.height : tableOptions.row.height">
     <button mat-icon-button
             (click)="onRefresh()"
             class="small-icon-button default-color"

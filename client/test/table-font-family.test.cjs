@@ -6,6 +6,7 @@ const test = require('node:test');
 const tableDir = path.join(__dirname, '../src/app/gauges/controls/html-table');
 const tableTemplate = fs.readFileSync(path.join(tableDir, 'data-table/data-table.component.html'), 'utf8');
 const propertyTemplate = fs.readFileSync(path.join(tableDir, 'table-property/table-property.component.html'), 'utf8');
+const propertyStyles = fs.readFileSync(path.join(tableDir, 'table-property/table-property.component.scss'), 'utf8');
 const propertySource = fs.readFileSync(path.join(tableDir, 'table-property/table-property.component.ts'), 'utf8');
 
 test('the header and row cells of the table use their configured font', () => {
@@ -27,3 +28,7 @@ for (const part of ['header', 'row']) {
         assert.match(propertySource, /fonts = Define\.fonts;/);
     });
 }
+
+test('the font size label uses the whole width of its field', () => {
+    assert.match(propertyStyles, /\.section-inline-number span\s*\{\s*width:\s*100%;/);
+});
