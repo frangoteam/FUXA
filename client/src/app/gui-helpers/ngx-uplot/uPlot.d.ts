@@ -633,6 +633,9 @@ declare namespace uPlot {
 
 			/** fill color of circle (defaults to #fff) */
 			fill?: Fill;
+
+			/** returns the data indexes of the points to draw (also when show is false), or null */
+			filter?: (self: uPlot, seriesIdx: number, show: boolean, gaps?: null | number[][]) => number[] | null;
 		}
 
 		export type Gap = [number, number];
