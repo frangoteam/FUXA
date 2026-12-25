@@ -91,6 +91,13 @@ describe('Modbus write results', () => {
         });
     }
 
+    it('rounds an integer tag with a divisor to the nearest raw value', async () => {
+        const device = createDevice({ divisor: 100 });
+
+        assert.equal(await device.setValue('tag1', 8.2), true);
+        sinon.assert.calledOnceWithExactly(client.writeRegister, 0, Buffer.from([0x03, 0x34]));
+    });
+
     it('waits for the transport outcome before resolving', async () => {
         let rejectWrite;
         client.writeRegister.returns(new Promise((resolve, reject) => { rejectWrite = reject; }));
