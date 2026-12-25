@@ -123,6 +123,38 @@ describe('Modbus datatypes', () => {
         });
     });
 
+    describe('rounding', () => {
+        const integers = ['Int16', 'UInt16', 'Int32', 'UInt32', 'Int64', 'Int16LE', 'UInt16LE', 'Int32LE', 'UInt32LE', 'Int64LE', 'Int32MLE', 'UInt32MLE'];
+
+        integers.forEach((type) => {
+            it(`rounds ${type} to the nearest integer`, () => {
+                const roundTrip = v => Datatypes[type].parser(Datatypes[type].formatter(v));
+
+                expect(8.2 * 100).to.be.below(820);
+                expect(roundTrip(8.2 * 100)).to.equal(820);
+                expect(roundTrip(820.4)).to.equal(820);
+                if (!type.startsWith('U')) {
+                    expect(roundTrip(-8.2 * 100)).to.equal(-820);
+                }
+            });
+        });
+
+        it('writes back every two-decimal value of a UInt16', () => {
+            for (let raw = 0; raw <= 65535; raw++) {
+                const written = Datatypes.UInt16.formatter(Number((raw / 100).toFixed(2)) * 100);
+                if (Datatypes.UInt16.parser(written) !== raw) {
+                    expect.fail(`${raw} was written as ${Datatypes.UInt16.parser(written)}`);
+                }
+            }
+        });
+
+        it('keeps the decimals of floats', () => {
+            ['Float32', 'Float64', 'Float64MLE', 'Float32LE', 'Float64LE', 'Float32MLE'].forEach((type) => {
+                expect(Datatypes[type].parser(Datatypes[type].formatter(819.75))).to.equal(819.75);
+            });
+        });
+    });
+
     describe('String', () => {
         it('parses and formats one ASCII character', () => {
             expect(Datatypes.String.parser(Buffer.from('ABC', 'ascii'), 1)).to.equal('B');

@@ -81,6 +81,12 @@ describe('Modbus write-script byte arrays', function () {
             sinon.assert.notCalled(logger.error);
         });
     }
+    it('rounds a number for a single register', async function () {
+        runScript.resolves(8.2 * 100);
+        assert.equal(await device().setValue('target', 42), true);
+        sinon.assert.calledOnceWithExactly(client.writeRegister, 7, 820);
+        sinon.assert.notCalled(logger.error);
+    });
     it('keeps a numeric string as a number for a single register', async function () {
         runScript.resolves('7');
         assert.equal(await device().setValue('target', 42), true);

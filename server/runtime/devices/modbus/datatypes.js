@@ -1,5 +1,6 @@
 
 function _gen(bytes, bFn, WordLen, swapType, toCast = false) {
+    const isInteger = !/^(Float|Double)/.test(bFn);
     return {
         bytes,
         parser: (buffer, offset = 0) => {
@@ -9,7 +10,9 @@ function _gen(bytes, bFn, WordLen, swapType, toCast = false) {
         },
         formatter: v => {
             var b = Buffer.allocUnsafe(bytes);//new Buffer(bytes);
-            b['write' + bFn](toCast ? BigInt(Math.round(v)) : v);
+            // Buffer cuts off decimals: 8.2 * 100 is 819.9999999999999 and would be written as 819
+            const raw = isInteger ? Math.round(v) : v;
+            b['write' + bFn](toCast ? BigInt(raw) : raw);
             _swap(b, swapType);
             return b;
         },
