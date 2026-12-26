@@ -247,7 +247,6 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
         }
         // for fragmented
         let lastStart = -1;             // last start address
-        let lastMemAdr = -1;
         let nextAdr = -1;
         Object.keys(stepsMap).sort((a, b) => { return a - b; }).forEach(function (key) {
             try {
@@ -260,14 +259,12 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                     let mits = new MemoryItems();
                     mits.Start = lastStart - getMemoryAddress(lastStart, false);
                     mits.MaxSize = lastAdrSize - lastStart;
-                    var token = Math.trunc(offset / TOKEN_LIMIT);
-                    lastMemAdr = getMemoryAddress(lastStart, true, token);
-                    mits.Items = getMemoryItems(memory[lastMemAdr].Items, mits.Start, mits.MaxSize);
+                    mits.Items = getRangeItems(lastStart, mits.Start, mits.MaxSize);
                     mixItemsMap[lastStart] = mits;
                 } else if (mixItemsMap[lastStart]) {
                     // to attach of exist range
                     mixItemsMap[lastStart].MaxSize = lastAdrSize - lastStart;
-                    mixItemsMap[lastStart].Items = getMemoryItems(memory[lastMemAdr].Items, mixItemsMap[lastStart].Start, mixItemsMap[lastStart].MaxSize);
+                    mixItemsMap[lastStart].Items = getRangeItems(lastStart, mixItemsMap[lastStart].Start, mixItemsMap[lastStart].MaxSize);
                 }
                 nextAdr = adr + stepsMap[key].size;
             } catch (err) {
@@ -872,6 +869,25 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
         for (var itemidx in items) {
             if (items[itemidx].offset >= start && items[itemidx].offset < start + size) {
                 result[itemidx] = items[itemidx];
+            }
+        }
+        return result;
+    }
+    /**
+     * Return the Items of a fragmented range, which can cross TOKEN_LIMIT boundaries:
+     * the items are collected from every memory token the range covers, not only the first one
+     * @param {*} rangeStart - start address of the range (memory address + offset), to get the memory type
+     * @param {*} start - first offset of the range
+     * @param {*} size - size of the range
+     * @returns
+     */
+    const getRangeItems = function (rangeStart, start, size) {
+        let result = {};
+        const lastToken = Math.trunc((start + size - 1) / TOKEN_LIMIT);
+        for (let token = Math.trunc(start / TOKEN_LIMIT); token <= lastToken; token++) {
+            const mem = memory[getMemoryAddress(rangeStart, true, token)];
+            if (mem) {
+                Object.assign(result, getMemoryItems(mem.Items, start, size));
             }
         }
         return result;
