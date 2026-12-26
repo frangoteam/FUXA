@@ -240,7 +240,9 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                 }
                 memItemsMap[id] = memory[memaddr].Items[offset];
                 memItemsMap[id].format = data.tags[id].format;
-                stepsMap[parseInt(data.tags[id].memaddress) + offset] = { size: datatypes[data.tags[id].type].WordLen, offset: offset };
+                const stepKey = parseInt(data.tags[id].memaddress) + offset;
+                // tags of different type can have the same address: keep the widest
+                stepsMap[stepKey] = { size: Math.max(stepsMap[stepKey]?.size || 0, datatypes[data.tags[id].type].WordLen), offset: offset };
             } catch (err) {
                 logger.error(`'${data.name}' load error! ${err}`);
             }
@@ -263,7 +265,8 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                     mixItemsMap[lastStart] = mits;
                 } else if (mixItemsMap[lastStart]) {
                     // to attach of exist range
-                    mixItemsMap[lastStart].MaxSize = lastAdrSize - lastStart;
+                    // (a wider tag already in the range can end after this one)
+                    mixItemsMap[lastStart].MaxSize = Math.max(mixItemsMap[lastStart].MaxSize, lastAdrSize - lastStart);
                     mixItemsMap[lastStart].Items = getRangeItems(lastStart, mixItemsMap[lastStart].Start, mixItemsMap[lastStart].MaxSize);
                 }
                 nextAdr = adr + stepsMap[key].size;

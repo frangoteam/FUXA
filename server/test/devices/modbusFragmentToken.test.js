@@ -32,9 +32,13 @@ describe('Modbus fragmented ranges across 100-address tokens', () => {
     });
 
     function createDevice(addresses) {
+        return createDeviceWithTags(addresses.map(a => [`t${a}`, a, 'UInt16']));
+    }
+
+    function createDeviceWithTags(list) {
         const tags = {};
-        for (const a of addresses) {
-            tags[`t${a}`] = { id: `t${a}`, name: `t${a}`, type: 'UInt16', memaddress: '400000', address: String(a) };
+        for (const [id, address, type] of list) {
+            tags[id] = { id, name: id, type, memaddress: '400000', address: String(address) };
         }
         const config = { id: 'modbus-fragment', name: 'Modbus fragment', property: { delay: 1, options: true }, tags };
         const logger = { info: sandbox.spy(), warn: sandbox.spy(), error: sandbox.spy() };
@@ -72,5 +76,35 @@ describe('Modbus fragmented ranges across 100-address tokens', () => {
         sinon.assert.calledWithExactly(client.readHoldingRegisters, 7115, 1);
         assert.equal(device.getValue('t7101').value, 7100);
         assert.equal(device.getValue('t7116').value, 7115);
+    });
+
+    // Tags of different type can share the same registers: the range must be read up to the end
+    // of the widest one, a shorter read fails for all the tags of the range.
+    for (const [where, first] of [['inside one token', 7150], ['across the token boundary', 7200]]) {
+        it(`reads the whole wide tag when a smaller tag overlaps it, ${where}`, async () => {
+            client.readHoldingRegisters.callsFake((start, count) => Promise.resolve(registers(start, count)));
+            const device = createDeviceWithTags([
+                ['before', first, 'UInt16'],
+                ['wide', first + 1, 'Float64'],
+                ['inner', first + 2, 'UInt16']
+            ]);
+
+            await device._polling();
+
+            sinon.assert.calledOnceWithExactly(client.readHoldingRegisters, first - 1, 5);
+            assert.equal(device.getValue('before').value, first - 1);
+            assert.equal(device.getValue('wide').value, registers(first, 4).buffer.readDoubleBE(0));
+            assert.equal(device.getValue('inner').value, first + 1);
+        });
+    }
+
+    it('reads the widest type when tags of different type have the same address', async () => {
+        client.readHoldingRegisters.callsFake((start, count) => Promise.resolve(registers(start, count)));
+        const device = createDeviceWithTags([['wide', 7150, 'UInt32'], ['small', 7150, 'UInt16']]);
+
+        await device._polling();
+
+        sinon.assert.calledOnceWithExactly(client.readHoldingRegisters, 7149, 2);
+        assert.equal(device.getValue('wide').value, registers(7149, 2).buffer.readUInt32BE(0));
     });
 });
