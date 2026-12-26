@@ -89,14 +89,15 @@ export class ScriptService {
                     } else if (param.type === ScriptParamType.value && !param.value) {
                         parameterToAdd += `let ${param.name} = ${param.value};`;
                     } else {
-                        parameterToAdd += `let ${param.name} = '${param.value}';`;
+                        // runtime value (tag, input): always a string literal, never code
+                        parameterToAdd += `let ${param.name} = ${JSON.stringify(`${param.value}`)};`;
                     }
                     parameterToAdd += `\n`;
                 });
                 try {
-                    const code = `${parameterToAdd}${script.code}`;
+                    const code = `${parameterToAdd}${this.addSysFunctions(script.code, script.name)}`;
                     const asyncText = script.sync ? 'function' : 'async function';
-                    const callText = `${asyncText} ${script.name}() {\n${this.addSysFunctions(code, script.name)} \n }\n${script.name}.call(this);\n`;
+                    const callText = `${asyncText} ${script.name}() {\n${code} \n }\n${script.name}.call(this);\n`;
                     let scriptConsole = console;
                     if (consoleOutput) {
                         scriptConsole = Object.create(console);
