@@ -75,7 +75,15 @@ function ADSclient(_data, _logger, _events, _runtime) {
                                 routerTcpPort: ipRouterPort || 48898    //PLC needs to have this port opened. Test disabling all firewalls if problems
                             }
                         }
+                        // FUXA already retries the connection (device.js checkStatus, with backoff):
+                        // the ads-client built-in reconnection would run in parallel and keep going
+                        // forever on clients that FUXA has already replaced.
+                        options.autoReconnect = false;
+                        // Dispose the previous client: otherwise every retry leaves one behind,
+                        // with its own socket, timers and reconnection loop.
+                        _disposeClient(client);
                         client = new ads.Client(options);
+                        const thisClient = client;
                         _clearVarsValue();
                         client.connect().then((res) => {
                             logger.info(`'${data.name}' connected to ${res.targetAmsNetId}!`);
@@ -98,6 +106,7 @@ function ADSclient(_data, _logger, _events, _runtime) {
                         }).catch((err) => {
                             connected = false;
                             logger.error(`'${data.name}' try to connect error! ${err}`);
+                            _disposeClient(thisClient);
                             _checkWorking(false);
                             _emitStatus('connect-error');
                             reject(err);
@@ -114,7 +123,7 @@ function ADSclient(_data, _logger, _events, _runtime) {
                             connected = true;
                             logger.warn(`'${data.name}' client reconnecting ... ${data.property.address}`, true);
                         });
-                        client.on("ads-client-error", function (err) {
+                        client.on("client-error", function (err) {
                             logger.error(`'${data.name}' error! ${err}`);
                         });
                     } else {
@@ -423,6 +432,22 @@ function ADSclient(_data, _logger, _events, _runtime) {
      * Used to manage the async connection and polling automation (that not overloading)
      * @param {*} check
      */
+    /**
+     * Release an ADS client: remove its listeners and drop the connection immediately,
+     * so that no socket, timer or reconnection loop survives it
+     */
+    var _disposeClient = function (adsClient) {
+        if (!adsClient) {
+            return;
+        }
+        try {
+            adsClient.removeAllListeners();
+            adsClient.disconnect(true).catch(() => { });
+        } catch (err) {
+            logger.error(`'${data.name}' dispose client error! ${err}`);
+        }
+    }
+
     var _checkWorking = function (check) {
         if (check && working) {
             overloading++;
