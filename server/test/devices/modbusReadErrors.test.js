@@ -152,4 +152,76 @@ describe('Modbus read results', () => {
 
         sinon.assert.calledWithMatch(logger.error, /_readMemory error! .*socket closed/);
     });
+
+    for (const fragmented of [false, true]) {
+        describe(`a block that stops answering, fragmented read ${fragmented ? 'on' : 'off'}`, () => {
+            const word = (value) => {
+                const buffer = Buffer.alloc(2);
+                buffer.writeUInt16BE(value);
+                return { data: true, buffer };
+            };
+            let device;
+            let emitted;
+
+            beforeEach(async () => {
+                const tag = (memaddress) => ({ type: 'UInt16', memaddress, address: '1', divisor: 1 });
+                const config = {
+                    id: 'modbus-stale', name: 'Modbus stale', property: { delay: 1, options: fragmented },
+                    tags: {
+                        input: { id: 'input', ...tag('300000') },
+                        holding: { id: 'holding', ...tag('400000') }
+                    }
+                };
+                const events = new EventEmitter();
+                events.on('device-value:changed', ({ values }) => { emitted = values.input && values.input.value; });
+                device = driver.create(config, logger, events, null, {});
+                device.init(driver.ModbusTypes.TCP);
+                device.load(config);
+                client.readInputRegisters.resolves(word(21));
+                client.readHoldingRegisters.resolves(word(50));
+                await pollWithin(device);
+                assert.equal(device.getValue('input').value, 21);
+                client.readInputRegisters.rejects(new Error('timed out'));
+            });
+
+            it('keeps the last value for two missed reads, then sets it to null', async () => {
+                await pollWithin(device);
+                await pollWithin(device);
+                assert.equal(device.getValue('input').value, 21);
+
+                await pollWithin(device);
+                assert.equal(device.getValue('input').value, null);
+                assert.equal(emitted, null);
+                assert.equal(device.getValue('holding').value, 50);
+            });
+
+            it('sets the values to null when every block fails', async () => {
+                client.readHoldingRegisters.rejects(new Error('timed out'));
+                for (let i = 0; i < 3; i++) {
+                    await pollWithin(device);
+                }
+                assert.equal(device.getValue('input').value, null);
+                assert.equal(device.getValue('holding').value, null);
+                assert.equal(emitted, null);
+            });
+
+            it('counts only missed reads in a row and recovers with the same value', async () => {
+                await pollWithin(device);
+                await pollWithin(device);
+                client.readInputRegisters.resolves(word(21));
+                await pollWithin(device);
+                client.readInputRegisters.rejects(new Error('timed out'));
+                await pollWithin(device);
+                await pollWithin(device);
+                assert.equal(device.getValue('input').value, 21);
+
+                await pollWithin(device);
+                assert.equal(device.getValue('input').value, null);
+                client.readInputRegisters.resolves(word(21));
+                await pollWithin(device);
+                assert.equal(device.getValue('input').value, 21);
+                assert.equal(emitted, 21);
+            });
+        });
+    }
 });
