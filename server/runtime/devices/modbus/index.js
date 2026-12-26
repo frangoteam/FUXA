@@ -647,7 +647,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
         if (datatype.WordLen > 1) {
             return datatype.formatter(num);
         }
-        return num;
+        return Math.round(num);
     }
 
     var _describeValue = function (value) {
