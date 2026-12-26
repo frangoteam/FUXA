@@ -128,6 +128,25 @@ describe('Project API sensitive data filtering', function () {
         }
     });
 
+    it('filters recipe types when checkPermission returns the group-mode mask result', async function () {
+        // In group mode runtime.checkPermission() returns the numeric result of
+        // the bit mask (0 when the caller lacks the group), not a boolean.
+        runtime.checkPermission = (permission, context) => {
+            const denied = context.id === 'hidden-recipe' || context.recipeId === 'supervisor-recipe';
+            return { show: denied ? 0 : 1, enabled: denied ? 0 : 1 };
+        };
+        project.recipes.push({ id: 'supervisor-recipe', name: 'Supervisor recipe', entries: [] });
+        Object.assign(project.hmi.views[0].items, {
+            // control the caller may not see, bound to a recipe type without a permission of its own
+            supervisorWidget: { id: 'supervisorWidget', type: 'svg-ext-own_ctrl-recipe', property: { recipeId: 'supervisor-recipe', permission: 2056 } },
+            // control the caller may see, bound to a recipe type the caller may not see
+            hiddenTypeWidget: { id: 'hiddenTypeWidget', type: 'svg-ext-own_ctrl-recipe', property: { recipeId: 'hidden-recipe' } }
+        });
+        this.setUser('operator', 2);
+        const response = await request(server);
+        assert.deepEqual(response.body.recipes.map(recipe => recipe.id), ['visible-recipe']);
+    });
+
     it('filters a request carrying an invalid-token-shaped header without rejecting Guest access', async function () {
         const response = await request(server, '/api/project', { 'x-access-token': 'invalid-token' });
         assert.equal(response.statusCode, 200);

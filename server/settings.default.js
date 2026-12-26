@@ -50,6 +50,11 @@ module.exports = {
     // Default: 24 Hours (1 Day), 0 is disabled only 1 DB file
     daqTokenizer: 24,
 
+    // DAQ history query: maximum number of values a single client request (chart, table)
+    // may load in memory, larger requests are refused (reduce the time range or the tags)
+    // Default: 2000000
+    // daqMaxPoints: 2000000,
+
     // Devices: stale-read watchdog. A device that stays connected while its reads stop
     // advancing (e.g. a PLC that keeps the link open but times out every request) is
     // disconnected and reconnected with backoff, and quarantined (up to 5min) if it persists.

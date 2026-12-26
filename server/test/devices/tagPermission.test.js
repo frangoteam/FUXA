@@ -71,6 +71,30 @@ describe('tag permission', function () {
         assert.deepStrictEqual(tagPermission.check(255, 'grp'), { read: true, write: true });
     });
 
+    it('denies the tag ids that are not strings, except to the admin', async function () {
+        tagPermission.init(makeRuntime());
+        tagPermission.rebuild(makeDevices());
+        const arrayId = ['grp'];
+        assert.deepStrictEqual(tagPermission.check(OPERATOR, arrayId), { read: false, write: false });
+        assert.strictEqual(tagPermission.canWrite(OPERATOR, 123), false);
+        assert.strictEqual(tagPermission.canRead(OPERATOR, { toString: () => 'free' }), false);
+        assert.deepStrictEqual(tagPermission.check(-1, arrayId), { read: true, write: true });
+        assert.deepStrictEqual(Array.from(tagPermission.getDeniedRead(OPERATOR, [arrayId, 'free', 'grp'])), [arrayId]);
+        assert.strictEqual(tagPermission.getDeniedRead(255, [arrayId]).size, 0);
+
+        // user context: denied; no context (system): allowed as before
+        const result = await tagPermission.runAsUser(OPERATOR, async () => {
+            await Promise.resolve();
+            return { read: tagPermission.canReadInContext(arrayId), write: tagPermission.canWriteInContext(arrayId) };
+        });
+        assert.deepStrictEqual(result, { read: false, write: false });
+        assert.strictEqual(tagPermission.canWriteInContext(arrayId), true);
+
+        // feature not in use: unchanged
+        tagPermission.rebuild({});
+        assert.strictEqual(tagPermission.canWrite(OPERATOR, arrayId), true);
+    });
+
     it('checks roles read/write', function () {
         tagPermission.init(makeRuntime({ userRole: true }));
         tagPermission.rebuild(makeDevices());

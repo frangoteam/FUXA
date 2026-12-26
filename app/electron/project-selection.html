@@ -168,7 +168,12 @@
             tbody.innerHTML = '';
             projects.forEach(project => {
                 const row = document.createElement('tr');
-                row.innerHTML = '<td>' + project.name + '</td><td>' + project.path + '</td><td>' + new Date(project.createdAt).toLocaleDateString() + '</td>';
+                // textContent, not innerHTML: name and path come from config.json and folder names
+                [project.name, project.path, new Date(project.createdAt).toLocaleDateString()].forEach(text => {
+                    const cell = document.createElement('td');
+                    cell.textContent = text;
+                    row.appendChild(cell);
+                });
                 row.onclick = () => window.electronAPI.selectProject(project.path);
                 tbody.appendChild(row);
             });

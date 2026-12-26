@@ -132,6 +132,22 @@ describe('HMI script Roles and Groups authorization', () => {
         }
     });
 
+    it('does not treat a legacy groups value as admin for role users (GHSA-v489)', async () => {
+        for (const [username, groups] of [['legacy255', 255], ['legacyminus1', -1]]) {
+            await users.setUsers({ username, groups, fullname: username,
+                password: 'isolated-test-password', info: JSON.stringify({ roles: [] }) });
+            const user = await login(username);
+            for (const id of ['allowed-id', 'restricted-id']) {
+                const result = await run(user.token, { id });
+                assert.equal(result.status, 400, username + ' ' + id);
+                assert.equal(result.body.error, 'unauthorized_error');
+            }
+            assert.equal((await run(user.token, { id: 'unrestricted-id' })).status, 200);
+        }
+        const admin = await login('admin');
+        assert.equal((await run(admin.token, { id: 'restricted-id' })).status, 200);
+    });
+
     it('rejects a view-only role and unauthenticated direct API calls', async () => {
         const viewer = await login('viewer');
         for (const token of [viewer.token, undefined, 'invalid-token']) {

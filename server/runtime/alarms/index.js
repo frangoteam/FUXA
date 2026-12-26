@@ -142,6 +142,15 @@ function AlarmsManager(_runtime) {
     /**
      * Return the alarms history
      */
+    /**
+     * Guest (or no user) in secure mode, as given by verifyGroups:
+     * ['guest'] in group mode, undefined in role mode, null for a removed user
+     */
+    var isGuestPermission = function (permission) {
+        return !!settings.secureEnabled && (permission === null || permission === undefined ||
+            (Array.isArray(permission) && permission.includes('guest')));
+    }
+
     this.getAlarmsHistory = function (query, permission) {
         return new Promise(function (resolve, reject) {
             var history = [];
@@ -160,6 +169,9 @@ function AlarmsManager(_runtime) {
                         var alrPermission = { show: true, enabled: true };
                         if (alarmsProperty[alr.name]) {
                             alrPermission = runtime.checkPermission(permission, alarmsProperty[alr.name].property);
+                        } else if (isGuestPermission(permission)) {
+                            // row of a deleted or renamed alarm: its permission is unknown, hide it from guests
+                            alrPermission = { show: false, enabled: false };
                         }
                         if (alrPermission.show) {
                             history.push(alr);

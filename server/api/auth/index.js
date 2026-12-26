@@ -154,6 +154,13 @@ module.exports = {
                 runtime.logger.error('api post signin: missing username');
                 return;
             }
+            // A non-string password makes bcrypt throw only for existing users:
+            // reject it before the lookup so the response cannot reveal the account.
+            if (typeof req.body.password !== 'string') {
+                sendInvalidSignInResponse(res);
+                runtime.logger.error('api post signin: missing password');
+                return;
+            }
             runtime.users.findOne(req.body).then(function (userInfo) {
                 if (userInfo && userInfo.length && userInfo[0].password) {
                     if (bcrypt.compareSync(req.body.password, userInfo[0].password)) {
@@ -184,12 +191,9 @@ module.exports = {
                     runtime.logger.error('api post signin: Invalid email/password!!!');
                 }
             }).catch(function (err) {
-                if (err.code) {
-                    res.status(400).json({error:err.code, message: err.message});
-                } else {
-                    res.status(400).json({error:'unexpected_error', message:err.toString()});
-                }
-                runtime.logger.error('api post signin: ' + err.message);
+                // Keep error details in the server log only.
+                res.status(400).json({ error: 'unexpected_error', message: 'Sign in failed' });
+                runtime.logger.error('api post signin: ' + (err && err.message));
             });
         });
 

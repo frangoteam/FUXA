@@ -65,7 +65,8 @@ function verifyToken (req, res, next) {
 
     if (token) {
         jwt.verify(token, secretCode, (err, decoded) => {
-            if (err) {
+            // a refresh token is valid only for /api/refresh, not as access token
+            if (err || decoded?.type === 'refresh') {
                 req.userId = "guest";
                 req.userGroups = ["guest"];
                 req.isAuthenticated = false;
@@ -92,7 +93,7 @@ function requireAuth (req, res, next) {
     }
 
     jwt.verify(token, secretCode, (err, decoded) => {
-        if (err) {
+        if (err || decoded?.type === 'refresh') {
             return res.status(401).json({ error: "unauthorized_error", message: "Invalid token!" });
         } else {
             req.userId = decoded.id;
