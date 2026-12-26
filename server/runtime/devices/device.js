@@ -59,6 +59,7 @@ function Device(data, runtime) {
     var lastGoodRead = 0;                                    // Timestamp of the last read that advanced
     var connectionStatus = ConnectionStatusEnum.OFF;        // Connection status depending of read tag value response
     var pollingInterval = DEVICE_POLLING_INTERVAL;
+    var tags = {};                                          // Tags of the loaded device (tagId => tag)
     var sharedDevices = data.sharedDevices;
     var tryToConnect = 0;
     var reconnectBackoff = 0;                               // Current backoff (ms) after a connection failure
@@ -409,6 +410,7 @@ function Device(data, runtime) {
     this.load = function (data) {
         pollingInterval = data.polling || ((data.type === DeviceEnum.FuxaServer) ? SERVER_POLLING_INTERVAL : DEVICE_POLLING_INTERVAL);
         data.polling = pollingInterval;
+        tags = data.tags || {};
         return comm.load(data);
     }
 
@@ -435,8 +437,13 @@ function Device(data, runtime) {
 
     /**
      * Call Device to set Tag value
+     * The id can come from the client: only the own tags of the device are written, the drivers look
+     * it up in plain objects/arrays, where an inherited name (e.g. '__proto__') would be found too
      */
     this.setValue = async function (id, value, fnc) {
+        if (!utils.hasOwnKey(tags, id)) {
+            return false;
+        }
         const currentTag = this.getValue(id);
         const currentValue = currentTag && typeof currentTag === 'object'
             ? currentTag.value

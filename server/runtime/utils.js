@@ -191,6 +191,13 @@ var utils = module.exports = {
         } catch { }
     },
 
+    /**
+     * True if the key (string or number) is an own property of the object, not inherited from its prototype
+     */
+    hasOwnKey: function (obj, key) {
+        return (typeof key === 'string' || typeof key === 'number') && Object.prototype.hasOwnProperty.call(obj, key);
+    },
+
     mergeObjectsValues: function (obj1, obj2) {
         if (typeof obj1 === 'object' && typeof obj2 === 'object') {
             for (let key in obj2) {

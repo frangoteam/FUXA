@@ -7,7 +7,7 @@ var Device = require('./device');
 var tagPermission = require('./tag-permission');
 
 var sharedDevices = {};             // Shared Devices list
-var activeDevices = {};             // Actives Devices list
+var activeDevices = Object.create(null);    // Actives Devices list (no prototype: the id can come from the client)
 var failedDevices = {};             // Configured devices that could not be created
 var runtime;                        // Access to application resource like logger/settings
 var wokingStatus;                   // Current status (start/stop) to know if is working
@@ -140,7 +140,7 @@ function removeDevice(device) {
 function load() {
     var tempdevices = runtime.project.getDevices();
     var serverDevice = runtime.project.getServer();
-    activeDevices = {};
+    activeDevices = Object.create(null);
     failedDevices = {};
     rebuildTagPermissions();
     runtime.daqStorage.reset();
