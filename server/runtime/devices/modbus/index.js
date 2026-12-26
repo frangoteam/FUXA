@@ -9,6 +9,7 @@ const utils = require('../../utils');
 const deviceUtils = require('../device-utils');
 const net = require("net");
 const TOKEN_LIMIT = 100;
+const READ_ERRORS_LIMIT = 3;     // Failed reads in a row before the values of a block are cleared
 const Mutex = require("async-mutex").Mutex;
 
 function MODBUSclient(_data, _logger, _events, _runtime) {
@@ -150,18 +151,22 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                     var tokenizedAddress = parseAddress(memaddr);
                     try {
                         readVarsfnc.push(await _readMemory(parseInt(tokenizedAddress.address), memory[memaddr].Start, memory[memaddr].MaxSize, Object.values(memory[memaddr].Items)));
+                        memory[memaddr].ReadErrors = 0;
                         readVarsfnc.push(await delay(data.property.delay || 10));
                     } catch (err) {
                         logger.error(`'${data.name}' _readMemory error! ${formatError(err)}`);
+                        _readFailed(memory[memaddr]);
                     }
                 }
             } else {
                 for (var memaddr in mixItemsMap) {
                     try {
                         readVarsfnc.push(await _readMemory(getMemoryAddress(parseInt(memaddr), false), mixItemsMap[memaddr].Start, mixItemsMap[memaddr].MaxSize, Object.values(mixItemsMap[memaddr].Items)));
+                        mixItemsMap[memaddr].ReadErrors = 0;
                         readVarsfnc.push(await delay(data.property.delay || 10));
                     } catch (err) {
                         logger.error(`'${data.name}' _readMemory error! ${formatError(err)}`);
+                        _readFailed(mixItemsMap[memaddr]);
                     }
                 }
             }
@@ -724,6 +729,26 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
     }
 
     /**
+     * Count the failed reads in a row of a memory block, at the limit set its Tags values to null
+     * as for a lost connection: the last values read are no longer the current ones
+     * @param {*} block - MemoryItems
+     */
+    var _readFailed = function (block) {
+        block.ReadErrors++;
+        if (block.ReadErrors !== READ_ERRORS_LIMIT) {
+            return;
+        }
+        Object.values(block.Items).forEach(item => {
+            item.Tags.forEach(tag => {
+                if (varsValue[tag.id]) {
+                    varsValue[tag.id].value = null;
+                }
+            });
+        });
+        _emitValues(varsValue);
+    }
+
+    /**
      * Update the Tags values read
      * @param {*} vars
      */
@@ -925,6 +950,7 @@ function MemoryItems() {
     this.Start = 65536;
     this.MaxSize = 0;
     this.Items = {};
+    this.ReadErrors = 0;       // failed reads in a row
 }
 
 function formatError(error) {
