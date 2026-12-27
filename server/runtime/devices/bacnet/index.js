@@ -739,6 +739,7 @@ function BACNETclient(_data, _logger, _events, _runtime) {
             var address = vars[index].address;
             if (requestItemsMap[deviceId][address]) {
                 var tag = requestItemsMap[deviceId][address];
+                const oldValue = varsValue[tag.id] ? varsValue[tag.id].value : null;
                 if (!varsValue[tag.id] || varsValue[tag.id].value !== vars[index].value) {
                     changed[tag.id] = { id: tag.id, value: vars[index].value, type: vars[index].type, daq: tag.daq };
                     varsValue[tag.id] = changed[tag.id];
@@ -746,7 +747,7 @@ function BACNETclient(_data, _logger, _events, _runtime) {
                 varsValue[tag.id].changed = varsValue[tag.id].rawValue !== vars[index].rawValue;
                 if (!utils.isNullOrUndefined(vars[index].rawValue)) {
                     varsValue[tag.id].rawValue = vars[index].rawValue;
-                    varsValue[tag.id].value = await deviceUtils.tagValueCompose(vars[index].rawValue, varsValue[tag.id] ? varsValue[tag.id].value : null, tag, runtime);
+                    await deviceUtils.tagValueUpdate(varsValue[tag.id], oldValue, runtime, tag);
                     vars[index].value = varsValue[tag.id].value;
                     if (this.addDaq && deviceUtils.tagDaqToSave(varsValue[tag.id], timestamp)) {
                         changed[tag.id] = { id: tag.id, value: varsValue[tag.id].value, type: vars[index].type, daq: tag.daq, timestamp: timestamp };

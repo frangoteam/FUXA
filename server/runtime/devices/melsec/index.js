@@ -324,12 +324,7 @@ function MelsecClient(_data, _logger, _events, _runtime) {
         for (const id in temp) {
             if (!utils.isNullOrUndefined(temp[id].rawValue)) {
                 const parsed = deviceUtils.parseValue(temp[id].rawValue, temp[id].tagref?.type);  //this parser don't work because check only js types (number, string, boolean)
-                temp[id].value = await deviceUtils.tagValueCompose(
-                    parsed,
-                    varsValue[id] ? varsValue[id].value : null,
-                    temp[id].tagref,
-                    runtime
-                );
+                await deviceUtils.tagValueUpdate(temp[id], varsValue[id] ? varsValue[id].value : null, runtime, temp[id].tagref, parsed);
                 temp[id].timestamp = ts;
                 if (deviceUtils.tagDaqToSave(temp[id], ts)) toDaq[id] = temp[id];
             }

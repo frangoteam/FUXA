@@ -832,12 +832,7 @@ function RedisClient(_data, _logger, _events, _runtime) {
                 const parsed = deviceUtils.parseValue(t.rawValue, t.tagref?.type);
 
                 // compose: script/scale/deadband/format
-                t.value = await deviceUtils.tagValueCompose(
-                    parsed,
-                    varsValue[id] ? varsValue[id].value : null,
-                    t.tagref,
-                    runtime
-                );
+                await deviceUtils.tagValueUpdate(t, varsValue[id] ? varsValue[id].value : null, runtime, t.tagref, parsed);
 
                 const fromRedis = Number(t.metaTs);
                 const ts = Number.isFinite(fromRedis) ? fromRedis : Date.now();
