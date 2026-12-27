@@ -133,7 +133,6 @@ const Datatypes = {
      * LITTLE-ENDIAN BYTE-SWAPPED datatypes
      * Byte orders: CDAB
      * Note: aka WORD-SWAPPED datatypes
-     * Note: Future 64-bit types should use GHEFCDAB (needs a new swapType that reverses all four words)
      */
     /**
      * Int32MLE
@@ -156,7 +155,6 @@ const Datatypes = {
      * BIG-ENDIAN BYTE-SWAPPED datatypes
      * Byte order: BADC
      * Note: byte swapping achieved by reversing byte order and word-swapping
-     * Note: Future 64-bit types should use BADCFEHG (needs a new swapType that reverses all four words)
      */
     /**
      * Int32MBE
