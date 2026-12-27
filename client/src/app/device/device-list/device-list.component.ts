@@ -16,6 +16,8 @@ import { HmiService } from '../../_services/hmi.service';
 import { ConfirmDialogComponent } from '../../gui-helpers/confirm-dialog/confirm-dialog.component';
 import { Utils } from '../../_helpers/utils';
 import { TagPropertyService } from '../tag-property/tag-property.service';
+import { PermissionData, PermissionDialogComponent, hasPermissionForMode } from '../../gauges/gauge-property/permission-dialog/permission-dialog.component';
+import { SettingsService } from '../../_services/settings.service';
 
 @Component({
     selector: 'app-device-list',
@@ -60,7 +62,8 @@ export class DeviceListComponent implements OnInit, AfterViewInit {
         private translateService: TranslateService,
         private changeDetector: ChangeDetectorRef,
         private projectService: ProjectService,
-        private tagPropertyService: TagPropertyService
+        private tagPropertyService: TagPropertyService,
+        private settingsService: SettingsService
         ) { }
 
     ngOnInit() {
@@ -202,6 +205,44 @@ export class DeviceListComponent implements OnInit, AfterViewInit {
         this.editTagOptions([row]);
     }
 
+    /** True if the tag has its own read/write permission (not the inherited one of the device) for the active mode */
+    hasPermission(tag: Tag): boolean {
+        return hasPermissionForMode(tag, this.settingsService.getSettings()?.userRole);
+    }
+
+    /** Edit tag read/write permission (groups or roles), checked after the device permission */
+    onEditPermission(target: Tag) {
+        let dialogRef = this.dialog.open(PermissionDialogComponent, {
+            position: { top: '60px' },
+            data: <PermissionData>{
+                permission: target.permission,
+                permissionRoles: target.permissionRoles ? {
+                    show: target.permissionRoles.show ? [...target.permissionRoles.show] : null,
+                    enabled: target.permissionRoles.enabled ? [...target.permissionRoles.enabled] : null
+                } : null,
+                labels: {
+                    show: 'dlg.tag-permission-read',
+                    enabled: 'dlg.tag-permission-write'
+                }
+            }
+        });
+        dialogRef.afterClosed().subscribe((result: PermissionData) => {
+            if (result) {
+                if (result.permission) {
+                    target.permission = result.permission;
+                } else {
+                    delete target.permission;
+                }
+                if (result.permissionRoles?.show?.length || result.permissionRoles?.enabled?.length) {
+                    target.permissionRoles = result.permissionRoles;
+                } else {
+                    delete target.permissionRoles;
+                }
+                this.projectService.setDeviceTags(this.deviceSelected);
+            }
+        });
+    }
+
     onAddTag() {
         if (this.deviceSelected.type === DeviceType.OPCUA || this.deviceSelected.type === DeviceType.BACnet || this.deviceSelected.type === DeviceType.WebAPI) {
             this.addOpcTags();
@@ -285,7 +326,8 @@ export class DeviceListComponent implements OnInit, AfterViewInit {
             type === DeviceType.internal || type === DeviceType.EthernetIP || type === DeviceType.GenericEthernetIP ||
             type === DeviceType.OmronEthernetIP || type === DeviceType.FuxaServer ||
             type === DeviceType.OPCUA || type === DeviceType.GPIO || type === DeviceType.ADSclient ||
-            type === DeviceType.WebCam || type === DeviceType.MELSEC || type === DeviceType.REDIS || type === DeviceType.SNMP) {
+            type === DeviceType.WebCam || type === DeviceType.MELSEC || type === DeviceType.REDIS ||
+            type === DeviceType.SNMP || type === DeviceType.IoTHTTP) {
             return true;
         } else if (type === DeviceType.MQTTclient) {
             if (tag && tag.options && (tag.options.pubs || tag.options.subs)) {
@@ -296,6 +338,13 @@ export class DeviceListComponent implements OnInit, AfterViewInit {
     }
 
     editTag(tag: Tag, checkToAdd: boolean) {
+        if (this.deviceSelected.type === DeviceType.IoTHTTP) {
+            this.tagPropertyService.editTagPropertyIotHttp(this.deviceSelected, tag, checkToAdd).subscribe(result => {
+                this.tagsMap[tag.id] = tag;
+                this.bindToTable(this.deviceSelected.tags);
+            });
+            return;
+        }
         if (this.deviceSelected.type === DeviceType.SiemensS7) {
             this.tagPropertyService.editTagPropertyS7(this.deviceSelected, tag, checkToAdd).subscribe(result => {
                 this.tagsMap[tag.id] = tag;

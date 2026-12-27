@@ -95,7 +95,8 @@ function ScriptsManager(_runtime) {
             const st = scriptModule.getScript(_script);
             var admin = (permission === -1 || permission === 255) ? true : false;
             if (runtime.settings.userRole) {
-                admin = admin || permission?.groups === -1 || permission?.groups === 255;
+                // in role mode the roles decide: the legacy groups value of a role user
+                // (e.g. 255 kept from group mode) is not an admin grant, as in the REST api
                 if (admin) {
                     return true;
                 }

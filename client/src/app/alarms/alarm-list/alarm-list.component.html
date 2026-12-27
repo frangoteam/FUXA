@@ -3,30 +3,22 @@
     {{'alarms.list-title' | translate}}
 </div>
 <div class="work-panel">
-    <!-- <div class="filter">
-      <div class="my-form-field" style="padding-right: 10px;">
-          <span>{{'texts.list-filter-group' | translate}}</span>
-          <mat-select [(value)]="groupSelected" style="width: 300px" (selectionChange)="onGroupChange($event.source)">
-              <mat-option *ngFor="let group of groups" [value]="group">
-                  {{ group }}
-              </mat-option>
-          </mat-select>
-      </div>
-      <div class="my-form-field" style="padding-right: 10px;">
-          <span>{{'texts.list-filter' | translate}}</span>
-          <input (keyup)="applyFilter($event.target.value)" style="width: 450px" type="text">
-      </div>
-  </div> -->
+    <div class="filters" role="search">
+        <label class="my-form-field">
+            <span>{{'device.list-filter' | translate}}</span>
+            <input #filterInput type="text" (input)="applyFilter(filterInput.value)">
+        </label>
+    </div>
     <div class="container">
         <mat-table #table [dataSource]="dataSource" matSort class="mat-table">
             <!-- Checkbox Column -->
             <ng-container matColumnDef="select">
-                <mat-header-cell *matHeaderCellDef [ngClass]="'selectidthClass'">
+                <mat-header-cell *matHeaderCellDef>
                     <button mat-icon-button (click)="onAddAlarm()" class="remove" [disabled]="importingAlarms">
                         <mat-icon>add</mat-icon>
                     </button>
                 </mat-header-cell>
-                <mat-cell *matCellDef="let element" [ngClass]="'selectidthClass'">
+                <mat-cell *matCellDef="let element">
                     <button mat-icon-button (click)="onEditAlarm(element)" class="remove" [disabled]="importingAlarms">
                         <mat-icon>edit</mat-icon>
                     </button>
@@ -35,12 +27,12 @@
 
             <!-- Name Column -->
             <ng-container matColumnDef="name">
-                <mat-header-cell *matHeaderCellDef mat-sort-header> {{'alarms.list-name' | translate}} </mat-header-cell>
+                <mat-header-cell *matHeaderCellDef mat-sort-header>{{'alarms.list-name' | translate}}</mat-header-cell>
                 <mat-cell *matCellDef="let element"> {{element.name}} </mat-cell>
             </ng-container>
             <!-- Device Column -->
             <ng-container matColumnDef="device">
-                <mat-header-cell *matHeaderCellDef mat-sort-header> {{'alarms.list-device' | translate}} </mat-header-cell>
+                <mat-header-cell *matHeaderCellDef mat-sort-header>{{'alarms.list-device' | translate}}</mat-header-cell>
                 <mat-cell *matCellDef="let element"> {{getVariableLabel(element.property)}}</mat-cell>
             </ng-container>
             <!-- HighHigh Column -->
@@ -93,6 +85,9 @@
             <mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></mat-header-row>
             <mat-row *matRowDef="let row; columns: displayedColumns;" class="mat-row"></mat-row>
         </mat-table>
+        <p *ngIf="dataSource.filter && !dataSource.filteredData.length" class="no-results" role="status">
+            {{'alarms.list-no-matches' | translate}}
+        </p>
     </div>
     <div *ngIf="importingAlarms" class="spinner-overlay">
         <mat-spinner style="margin: auto" diameter="40" class="spinner"></mat-spinner>

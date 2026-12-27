@@ -58,7 +58,8 @@ export class SetupComponent {
         this.onNoClick();
         let dialogRef = this.dialog.open(ChartConfigComponent, {
             position: { top: '60px' },
-            minWidth: '1090px', width: '1090px'
+            minWidth: '1090px', width: '1090px',
+            disableClose: true
         });
         dialogRef.afterClosed().subscribe();
     }
@@ -72,6 +73,7 @@ export class SetupComponent {
         let dialogRef = this.dialog.open(GraphConfigComponent, {
             position: { top: '60px' },
             minWidth: '1090px', width: '1090px',
+            disableClose: true,
             data: { type: type }
         });
         dialogRef.afterClosed().subscribe();

@@ -6,12 +6,14 @@ var express = require("express");
 const authJwt = require('../jwt-helper');
 const crypto = require('crypto');
 const recipeUtils = require('../../runtime/recipes/recipe-utils');
+const recipeService = require('../../runtime/recipes/recipe-service');
+const tagPermission = require('../../runtime/devices/tag-permission');
 
 var runtime;
 var secureFnc;
 var checkGroupsFnc;
 
-const VALID_TAG_TYPES = ['number', 'string', 'boolean', 'bool', 'int', 'dint', 'int16', 'int32', 'real', 'float', 'double', 'byte', 'word'];
+const VALID_TAG_TYPES = ['string', 'boolean', 'bool', 'byte', 'word'].concat(recipeService.INT_TAG_TYPES, recipeService.FLOAT_TAG_TYPES);
 
 module.exports = {
     init: function (_runtime, _secureFnc, _checkGroupsFnc) {
@@ -43,7 +45,7 @@ module.exports = {
             }
             if (req.params.id) {
                 const type = runtime.project.getRecipe ? runtime.project.getRecipe(req.params.id) : null;
-                if (type) {
+                if (type && _isRecipeTypeVisible(type, auth)) {
                     res.json(type);
                 } else {
                     res.status(404).end();
@@ -51,7 +53,8 @@ module.exports = {
                 return;
             }
             _handlePromise(Promise.resolve(recipeUtils.getRecipeTypes(runtime)), res, function(result) {
-                res.json({ recipes: result || [] });
+                const visibleTypes = (result || []).filter(row => _isRecipeTypeVisible(row.data, auth));
+                res.json({ recipes: visibleTypes });
             }, 'getTypes');
         });
 
@@ -128,6 +131,11 @@ module.exports = {
             if (req.params.id) {
                 _handlePromise(_getRecipeInstance(req.params.id), res, function(result) {
                     if (result) {
+                        const recipeType = result.typeId && runtime.project.getRecipe ? runtime.project.getRecipe(result.typeId) : null;
+                        if (recipeType && !_isRecipeTypeVisible(recipeType, auth)) {
+                            res.status(404).end();
+                            return;
+                        }
                         res.json(result);
                     } else {
                         res.status(404).end();
@@ -140,7 +148,10 @@ module.exports = {
                 ? runtime.recipeStorage.getAllRecipesByType(req.query.typeId)
                 : runtime.recipeStorage.getAllRecipeInstances();
             _handlePromise(promise, res, function(result) {
-                const recipes = (result || []).map(row => ({
+                const recipes = (result || []).filter(row => {
+                    const type = row.data?.typeId && runtime.project.getRecipe ? runtime.project.getRecipe(row.data.typeId) : null;
+                    return !type || _isRecipeTypeVisible(type, auth);
+                }).map(row => ({
                     id: row.id,
                     data: recipeUtils.mergeInstanceWithTemplate(runtime, row.data)
                 }));
@@ -269,7 +280,7 @@ module.exports = {
                     // observed BEFORE responding: the loser answers 409 instead of
                     // silently returning 202 and hanging its progress dialog.
                     var startError = null;
-                    runtime.recipeService.downloadRecipe(id).catch(err => {
+                    tagPermission.runAsUser(auth.permission, () => runtime.recipeService.downloadRecipe(id)).catch(err => {
                         runtime.logger.error('recipe download failed: ' + err);
                         if (err && err.message === 'Recipe execution already in progress') {
                             startError = err.message;
@@ -335,7 +346,7 @@ module.exports = {
                     // immediately-rejected start ("already in progress") answers
                     // 409 to the losing caller instead of a silent 202.
                     var startError = null;
-                    runtime.recipeService.uploadRecipe(id).catch(err => {
+                    tagPermission.runAsUser(auth.permission, () => runtime.recipeService.uploadRecipe(id)).catch(err => {
                         runtime.logger.error('recipe upload failed: ' + err);
                         if (err && err.message === 'Recipe execution already in progress') {
                             startError = err.message;
@@ -762,6 +773,14 @@ function _isRecipeTypeOperationAllowed(recipeType, permission) {
 
     const result = runtime.checkPermission(permission, recipeType, false, true);
     return !!(result && result.enabled);
+}
+
+function _isRecipeTypeVisible(recipeType, auth) {
+    if (!recipeType || !auth.secureEnabled || auth.isAdmin || !runtime.checkPermission) {
+        return true;
+    }
+    const result = runtime.checkPermission(auth.permission, recipeType, false, true);
+    return !!(result && result.show);
 }
 
 function _getAuthContext(req) {

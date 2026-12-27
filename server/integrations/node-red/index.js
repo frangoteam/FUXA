@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const jwt = require('jsonwebtoken');
+const legacyUrl = require('url');
 
 const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/+$/, '');
 
@@ -236,15 +237,66 @@ const NODE_RED_AUTH_COOKIE_OPTIONS = {
     sameSite: 'lax',
 };
 
-function isAuthorizedNodeRedWebSocket(request, { settings, authJwt }) {
+// Node-RED matches its upgrade paths with the legacy url.parse(), while this
+// gate used the WHATWG URL parser. The two disagree on some request targets
+// (e.g. "ab://x/nodered\comms": WHATWG keeps the backslash, url.parse turns it
+// into "/"), so a target could skip the gate and still reach Node-RED.
+// Treat the upgrade as a Node-RED one if either parser says so, and fail
+// closed on targets that are not origin-form or cannot be parsed.
+function isNodeRedUpgradePath(rawUrl) {
+    const target = rawUrl || '/';
+    if (!target.startsWith('/') || target.includes('\\')) {
+        return true;
+    }
+    let pathnames;
+    try {
+        pathnames = [
+            new URL(target, 'http://localhost').pathname,
+            legacyUrl.parse(target).pathname || ''
+        ];
+    } catch {
+        return true;
+    }
+    return pathnames.some(pathname => {
+        const routePath = getPathWithoutBasePath(pathname);
+        return routePath === '/nodered' || routePath.startsWith('/nodered/');
+    });
+}
+
+/**
+ * Administrator from the current user store, the same rule as the REST api
+ * (verifyGroups in api/index.js): the JWT groups claim is not enough, a user
+ * removed or demoted after the token was issued is no longer administrator,
+ * and in role mode only the built-in admin is.
+ */
+function isCurrentAdmin(decoded, { settings, runtime, authJwt }) {
+    if (!decoded?.id || decoded.type === 'refresh' || authJwt.isGuestUser(decoded.id, decoded.groups)) {
+        return false;
+    }
+    const user = runtime?.users?.getUserCache?.(decoded.id);
+    if (!user) {
+        return false;
+    }
+    if (settings.userRole && decoded.id !== 'admin') {
+        return false;
+    }
+    return authJwt.haveAdminPermission(user.groups);
+}
+
+function isAuthorizedNodeRedWebSocket(request, { settings, runtime, authJwt }) {
     if (!settings.secureEnabled || settings.nodeRedAuthMode === 'legacy-open') {
         return true;
     }
 
-    const requestUrl = new URL(request.url || '/', 'http://localhost');
-    const requestPath = getPathWithoutBasePath(requestUrl.pathname);
-    if (!requestPath.startsWith('/nodered/')) {
+    if (!isNodeRedUpgradePath(request.url)) {
         return true;
+    }
+
+    let requestUrl;
+    try {
+        requestUrl = new URL(request.url || '/', 'http://localhost');
+    } catch {
+        return false;
     }
 
     const cookies = (request.headers.cookie || '').split(';');
@@ -257,21 +309,18 @@ function isAuthorizedNodeRedWebSocket(request, { settings, authJwt }) {
 
     try {
         const decoded = jwt.verify(token, authJwt.secretCode);
-        return !!decoded?.id && decoded.type !== 'refresh' &&
-            !authJwt.isGuestUser(decoded.id, decoded.groups) &&
-            authJwt.haveAdminPermission(decoded.groups);
+        return isCurrentAdmin(decoded, { settings, runtime, authJwt });
     } catch {
         return false;
     }
 }
 
-function installNodeRedWebSocketAuth(server, { settings, authJwt }) {
+function installNodeRedWebSocketAuth(server, { settings, runtime, authJwt }) {
     // Express middleware does not run for HTTP upgrade requests. Run this before
     // Node-RED's upgrade listeners so unauthorized sockets cannot reach /comms.
     server.prependListener('upgrade', (request, socket) => {
-        const requestPath = getPathWithoutBasePath(new URL(request.url || '/', 'http://localhost').pathname);
-        if (!requestPath.startsWith('/nodered/')) return;
-        if (isAuthorizedNodeRedWebSocket(request, { settings, authJwt })) return;
+        if (!isNodeRedUpgradePath(request.url)) return;
+        if (isAuthorizedNodeRedWebSocket(request, { settings, runtime, authJwt })) return;
 
         socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
         socket.destroy();
@@ -334,7 +383,7 @@ function createNodeRedAuthMiddleware({ settings, runtime, logger, authJwt }) {
                 if (!decoded?.id || decoded.type === 'refresh' || authJwt.isGuestUser(decoded.id, decoded.groups)) {
                     return res.status(403).json({ error: "forbidden_error", message: "Authenticated user required!" });
                 }
-                if (!authJwt.haveAdminPermission(decoded.groups)) {
+                if (!isCurrentAdmin(decoded, { settings, runtime, authJwt })) {
                     return res.status(403).json({ error: "forbidden_error", message: "Administrator access required!" });
                 }
                 if (queryToken) {
@@ -465,7 +514,7 @@ async function mountNodeRedIfInstalled({ app, server, settings, runtime, logger,
     };
 
     // Initialize Node-RED on the existing HTTP server (must be done before server.listen)
-    installNodeRedWebSocketAuth(server, { settings, authJwt });
+    installNodeRedWebSocketAuth(server, { settings, runtime, authJwt });
     RED.init(server, redSettings);
 
     const allowDashboard = createNodeRedAuthMiddleware({ settings, runtime, logger, authJwt });
@@ -543,6 +592,7 @@ module.exports = {
     mountNodeRedIfInstalled,
     createNodeRedAuthMiddleware,
     isAuthorizedNodeRedWebSocket,
+    isNodeRedUpgradePath,
     installNodeRedWebSocketAuth,
     createDevicePropertyHelpers,
     createNodeRedRuntimeHelpers,

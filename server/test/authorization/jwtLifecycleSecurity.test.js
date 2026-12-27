@@ -116,6 +116,53 @@ describe('Security - JWT lifecycle', () => {
         }
     });
 
+    it('returns the same signin failure for missing or non-string passwords, whether or not the user exists', async () => {
+        const passwordHash = bcrypt.hashSync('correct-password', 4);
+        const runtime = {
+            project: {},
+            users: {
+                findOne(credentials) {
+                    if (credentials.username === 'admin') {
+                        return Promise.resolve([
+                            { username: 'admin', fullname: 'Administrator', password: passwordHash, groups: -1, info: '{}' }
+                        ]);
+                    }
+                    return Promise.resolve([]);
+                }
+            },
+            logger: {
+                error() {},
+                info() {}
+            }
+        };
+
+        authApi.init(runtime, SECRET, '1h', false, '7d');
+        const app = express();
+        app.use(express.json());
+        app.use(authApi.app());
+        const server = await listen(app);
+
+        try {
+            const headers = { 'Content-Type': 'application/json' };
+            const invalid = { status: 'error', message: 'Invalid email/password!!!', data: null };
+            for (const username of ['admin', 'user_does_not_exist_999']) {
+                for (const extra of [{}, { password: null }, { password: 123 }, { password: ['x'] }, { password: 'wrong-password' }]) {
+                    const res = await request(server, {
+                        method: 'POST',
+                        path: '/api/signin',
+                        headers,
+                        body: JSON.stringify(Object.assign({ username }, extra))
+                    });
+                    const label = username + ' ' + JSON.stringify(extra);
+                    expect(res.statusCode, label).to.equal(401);
+                    expect(res.json, label).to.deep.equal(invalid);
+                }
+            }
+        } finally {
+            await new Promise((resolve) => server.close(resolve));
+        }
+    });
+
     it('rejects signin attempts that omit the username', async () => {
         const passwordHash = bcrypt.hashSync('correct-password', 4);
         let findOneCalls = 0;

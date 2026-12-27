@@ -430,7 +430,7 @@ function snapshotAuth(req, res, next) {
 
     try {
         const decoded = jwt.verify(token, authJwt.secretCode);
-        if (!decoded?.id || authJwt.isGuestUser(decoded.id, decoded.groups)) {
+        if (!decoded?.id || decoded.type === 'refresh' || authJwt.isGuestUser(decoded.id, decoded.groups)) {
             return res.status(401).end();
         }
         res.header('Cache-Control', 'no-store');

@@ -14,6 +14,7 @@ import { BehaviorSubject, firstValueFrom } from 'rxjs';
 import { AuthService, UserProfile } from './auth.service';
 import { DeviceAdapterService } from '../device-adapter/device-adapter.service';
 import { HttpClient } from '@angular/common/http';
+import { TagUnauthorizedNotifierService } from './tag-unauthorized-notifier.service';
 
 @Injectable()
 export class HmiService {
@@ -69,7 +70,8 @@ export class HmiService {
         private authService: AuthService,
         private deviceAdapaterService: DeviceAdapterService,
         private http: HttpClient,
-        private toastr: ToastrService) {
+        private toastr: ToastrService,
+        private tagUnauthorizedNotifier: TagUnauthorizedNotifierService) {
 
         this.initSocket();
 
@@ -78,6 +80,7 @@ export class HmiService {
         });
 
         this.authService.currentUser$.subscribe((userProfile: UserProfile) => {
+            this.tagUnauthorizedNotifier.reset();
             this.initSocket(userProfile?.token);
         });
     }
@@ -260,7 +263,13 @@ export class HmiService {
         });
         // devices values
         this.socket.on(IoEventTypes.DEVICE_VALUES, (message) => {
+            if (message.cmd === 'unauthorized') {
+                // subscribed tags not authorized to read, their values are not sent
+                this.tagUnauthorizedNotifier.report(message.unauthorized);
+                return;
+            }
             if (message.cmd === 'set-unauthorized') {
+                this.tagUnauthorizedNotifier.report(message.unauthorized);
                 // the rejected write already overwrote the local value optimistically; resync from the server
                 this.askDeviceValues();
                 this.onWriteUnauthorized.emit();
@@ -315,6 +324,9 @@ export class HmiService {
         });
         // daq values
         this.socket.on(IoEventTypes.DAQ_RESULT, (message) => {
+            if (message?.unauthorized) {
+                this.tagUnauthorizedNotifier.report(message.unauthorized);
+            }
             this.onDaqResult.emit(message);
         });
         // alarms status

@@ -7,11 +7,13 @@
            style="font-size: 22px; cursor: pointer;">close</i>
     </a>
     <app-fuxa-view (onclose)="onCloseDialog()"
+                   (onpage)="onPage($event)"
                    [child]='true'
                    [gaugesManager]="data.gaugesManager"
                    [hmi]="hmi"
                    [variablesMapping]="data.variablesMapping"
                    [view]="data.view"
-                   [sourceDeviceId]="data.sourceDeviceId">
+                   [sourceDeviceId]="data.sourceDeviceId"
+                   [viewIdPrefix]="data.viewIdPrefix">
     </app-fuxa-view>
 </div>

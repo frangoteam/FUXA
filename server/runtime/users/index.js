@@ -10,6 +10,7 @@ const version = '1.00';
 var settings;                   // Application settings
 var logger;                     // Application logger
 var usersMap;                   // User map for permission
+var changeListeners = [];       // Callbacks called with the username when a user is changed or removed
 
 /**
  * Init Users resource
@@ -26,13 +27,12 @@ function init(_settings, log) {
         usrstorage.init(settings, logger).then(result => {
             logger.info('users.usrstorage-init successful!', true);
             if (result) {
-                resolve();
-                _loadUsers();
+                // resolve after the cache is loaded: the permission checks read it
+                _loadUsers().then(resolve);
             } else {
                 usrstorage.setDefault().then(result => {
                     logger.info('users.usrstorage-set-default successful!', true);
-                    resolve();
-                    _loadUsers();
+                    _loadUsers().then(resolve);
                 }).catch(function (err) {
                     logger.error(`users.usrstorage.set-default failed! ${err}`);
                     resolve();
@@ -76,6 +76,7 @@ function setUsers(query) {
                 resolve();
                 const info = JSON.parse(query.info);
                 usersMap.set(query.username, { info: info, groups: groups });
+                _notifyUserChange(query.username);
             }).catch(function (err) {
                 logger.error(`users.usrstorage-set-users failed! ${err}`);
                 reject(err);
@@ -95,6 +96,7 @@ function removeUsers(username) {
             usrstorage.removeUser(username).then(() => {
                 usersMap.delete(username);
                 resolve();
+                _notifyUserChange(username);
             }).catch(function (err) {
                 logger.error(`users.usrstorage-remove-users failed! ${err}`);
                 reject(err);
@@ -197,8 +199,29 @@ function getUserCache(username) {
     return usersMap.get(username);
 }
 
+/**
+ * Register a callback called with the username when a user is changed or removed
+ * (only at the change, never on the requests)
+ * @param {*} callback
+ */
+function onUserChange(callback) {
+    if (typeof callback === 'function') {
+        changeListeners.push(callback);
+    }
+}
+
+function _notifyUserChange(username) {
+    changeListeners.forEach(callback => {
+        try {
+            callback(username);
+        } catch (err) {
+            logger.error(`users.user-change listener failed! ${err}`);
+        }
+    });
+}
+
 function _loadUsers() {
-    getUsers().then(users => {
+    return getUsers().then(users => {
         for (var id = 0; id < users.length; id++) {
             try {
                 const info = JSON.parse(users[id].info);
@@ -221,5 +244,6 @@ module.exports = {
     setRoles: setRoles,
     removeRoles: removeRoles,
     findOne: findOne,
-    getUserCache: getUserCache
+    getUserCache: getUserCache,
+    onUserChange: onUserChange
 };

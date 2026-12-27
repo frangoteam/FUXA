@@ -6,6 +6,7 @@ import { Subscription } from 'rxjs';
 
 import { TranslateService } from '@ngx-translate/core';
 import { ProjectService } from '../../_services/project.service';
+import { SettingsService } from '../../_services/settings.service';
 import { ScriptEditorComponent } from '../script-editor/script-editor.component';
 import { ScriptSchedulingComponent, SchedulingData } from '../script-scheduling/script-scheduling.component';
 import { Script, SCRIPT_PREFIX, ScriptMode, ScriptScheduling, ScriptSchedulingMode } from '../../_models/script';
@@ -30,7 +31,8 @@ export class ScriptListComponent implements OnInit, AfterViewInit, OnDestroy {
 
     constructor(public dialog: MatDialog,
         private translateService: TranslateService,
-        private projectService: ProjectService) { }
+        private projectService: ProjectService,
+        private settingsService: SettingsService) { }
 
 
     ngOnInit() {
@@ -153,6 +155,13 @@ export class ScriptListComponent implements OnInit, AfterViewInit, OnDestroy {
                 });
             }
         });
+    }
+
+    hasPermission(script: Script): boolean {
+        if (this.settingsService.getSettings()?.userRole) {
+            return !!script.permissionRoles?.enabled?.length;
+        }
+        return !!script.permission;
     }
 
     onEditScriptPermission(script: Script) {

@@ -29,7 +29,7 @@
             </mat-select>
         </div>
     </div>
-    <div class="my-form-field" style="width: 280px;padding-left: 20px" *ngIf="withDestination(item.action)">
+    <div class="my-form-field" style="width: 260px;padding-left: 20px" *ngIf="withDestination(item.action)">
         <ng-container *ngIf="isWithPanel(item.action); else destination" class="inbk" style="vertical-align: top;">
             <div class="my-form-field block" style="width: 240px;">
                 <span>{{'gauges.property-event-destination-panel' | translate}}</span>

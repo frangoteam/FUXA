@@ -37,12 +37,11 @@ function init(settings, _logger, _runtime) {
         setAllInitialStates();
     });
 
-    // Load existing schedulers and create jobs
-    loadSchedulers();
-
     return Promise.resolve({
         updateScheduler,
-        stopScheduler
+        stopScheduler,
+        loadSchedulers,
+        reconcileProjectSchedulers
     });
 }
 
@@ -51,15 +50,15 @@ function init(settings, _logger, _runtime) {
  */
 async function loadSchedulers() {
     try {
-        const schedulers = await runtime.schedulerStorage.getAllSchedulers();
-
-        // Get project data to access deviceActions from property
-        let projectData = null;
-        try {
-            projectData = await runtime.project.getProject(null, null);
-        } catch (err) {
-            logger.error('Failed to load project data:', err.message);
+        stopAllSchedulers();
+        // Runtime initialization can start scheduler storage before project data
+        // is loaded. Reconcile only after project.load() has populated the HMI.
+        const projectData = await runtime.project.getProject(null, null);
+        if (!projectData) {
+            throw new Error('Project data is not available; scheduler jobs were not loaded');
         }
+        await reconcileProjectSchedulers(projectData, false);
+        const schedulers = await runtime.schedulerStorage.getAllSchedulers();
 
         for (const scheduler of schedulers) {
             if (scheduler.id && scheduler.data) {
@@ -102,6 +101,79 @@ async function loadSchedulers() {
 }
 
 /**
+ * Reconcile persisted scheduler definitions against the actual scheduler gauges
+ * in the project. This removes orphaned controls/devices before jobs are started
+ * and applies project edits immediately when a view is saved.
+ */
+async function reconcileProjectSchedulers(projectData, rebuildJobs = true) {
+    if (!projectData) {
+        projectData = await runtime.project.getProject(null, null);
+    }
+    if (!projectData || !projectData.hmi || !Array.isArray(projectData.hmi.views)) {
+        throw new Error('Cannot reconcile scheduler data without a loaded project view list');
+    }
+
+    const schedulerControls = new Map();
+    for (const view of projectData.hmi.views) {
+        for (const item of Object.values(view.items || {})) {
+            if (item?.id && item.type?.startsWith('svg-ext-own_ctrl-scheduler')) {
+                schedulerControls.set(item.id, item);
+            }
+        }
+    }
+
+    const persistedSchedulers = await runtime.schedulerStorage.getAllSchedulers();
+    for (const scheduler of persistedSchedulers) {
+        const control = schedulerControls.get(scheduler.id);
+        if (!control) {
+            await removeScheduler(scheduler.id);
+            await runtime.schedulerStorage.deleteSchedulerData(scheduler.id);
+            logger.info(`Removed orphaned scheduler ${scheduler.id}`);
+            continue;
+        }
+
+        const oldData = scheduler.data || {};
+        const oldSettings = oldData.settings || {};
+        const property = control.property || {};
+        const hasProjectDevices = Array.isArray(property.devices);
+        const controlDevices = hasProjectDevices ? property.devices : (oldSettings.devices || []);
+        // Keep scheduler device/tag references even if the project device or tag
+        // was deleted. The scheduler remains configured and may work again if
+        // that tag is restored; failed writes are handled by writeTagFromEvent.
+        const devices = controlDevices.map(device => ({
+            ...device,
+            name: device.name || device.label,
+            variableId: device.variableId
+        }));
+        const deviceNames = new Set(devices.map(device => device.name).filter(Boolean));
+        const schedules = {};
+        for (const [deviceName, deviceSchedules] of Object.entries(oldData.schedules || {})) {
+            if (!deviceNames.has(deviceName) || !Array.isArray(deviceSchedules)) continue;
+            const device = devices.find(candidate => candidate.name === deviceName);
+            schedules[deviceName] = device?.variableId
+                ? deviceSchedules.map(event => ({ ...event, variableId: device.variableId }))
+                : deviceSchedules;
+        }
+
+        const settings = {
+            ...oldSettings,
+            devices,
+            deviceActions: Array.isArray(property.deviceActions)
+                ? property.deviceActions.filter(action => deviceNames.has(action.deviceName))
+                : (oldSettings.deviceActions || []).filter(action => deviceNames.has(action.deviceName))
+        };
+        const newData = { ...oldData, schedules, settings };
+        if (JSON.stringify(newData) === JSON.stringify(oldData)) continue;
+
+        await runtime.schedulerStorage.setSchedulerData(scheduler.id, newData);
+        if (rebuildJobs) {
+            await updateScheduler(scheduler.id, newData, oldData);
+        }
+        logger.info(`Reconciled scheduler ${scheduler.id} with project devices`);
+    }
+}
+
+/**
  * Set initial states for ALL schedulers (called after runtime ready)
  */
 async function setAllInitialStates() {
@@ -133,10 +205,6 @@ async function notifyEventStates(schedulerId, schedulerData) {
             const schedules = schedulerData.schedules?.[device.name] || [];
 
             schedules.forEach((event, eventIndex) => {
-                const dayNumbers = event.days
-                    .map((enabled, index) => enabled ? index : null)
-                    .filter(day => day !== null);
-
                 const eventData = {
                     label: event.label || `${device.name}_${event.startTime}${event.eventMode ? '_Event_' + event.duration + 's' : '-' + event.endTime}`,
                     startTime: event.startTime,
@@ -149,7 +217,7 @@ async function notifyEventStates(schedulerId, schedulerData) {
                     id: event.id
                 };
 
-                checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, dayNumbers);
+                checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, event);
             });
         }
     } catch (error) {
@@ -463,18 +531,25 @@ async function createEventJob(schedulerId, device, event, eventIndex) {
         }
 
         if (!isEventMode) {
+            const overnight = endHour * 60 + endMin < startHour * 60 + startMin;
             const endRule = new schedule.RecurrenceRule();
-            if (isMonthMode) {
+            if (!isMonthMode) {
+                endRule.dayOfWeek = overnight ? dayNumbers.map(day => (day + 1) % 7) : dayNumbers;
+            } else if (!overnight) {
                 endRule.month = monthNumbers;
                 endRule.date = dayOfMonthNumbers;
-            } else {
-                endRule.dayOfWeek = dayNumbers;
             }
             endRule.hour = endHour;
             endRule.minute = endMin;
 
             try {
-                endJob = schedule.scheduleJob(endRule, async () => {
+                endJob = schedule.scheduleJob(endRule, async (fireDate) => {
+                    const startDate = overnight ? previousDay(fireDate) : fireDate;
+                    // Month lengths vary, so check the selected start date at the morning firing.
+                    if (isMonthMode && overnight && !isScheduledDay(event, startDate)) {
+                        return;
+                    }
+
                     await writeTagFromEvent(device.variableId, 0, `Event "${eventData.label}" ended`).catch(err => {
                         logger.error(`Error in END callback: ${err.message}`);
                     });
@@ -490,8 +565,7 @@ async function createEventJob(schedulerId, device, event, eventIndex) {
                     const willDelete = eventData.recurring === false;
                     let isLastDay = false;
                     if (willDelete) {
-                        const currentDay = new Date().getDay();
-                        isLastDay = await isLastDayOfWeekForEvent(dayNumbers, currentDay);
+                        isLastDay = await isLastDayOfWeekForEvent(dayNumbers, startDate.getDay());
                     }
 
                     // Only emit active:false if NOT deleting (deletion triggers scheduler:updated which refreshes UI)
@@ -586,14 +660,8 @@ async function createEventJob(schedulerId, device, event, eventIndex) {
 /**
  * Check if event should be active right now and notify clients
  */
-function checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, dayNumbers) {
+function checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, event) {
     try {
-        const now = new Date();
-        const currentDay = now.getDay();
-        const currentHour = now.getHours();
-        const currentMin = now.getMinutes();
-        const currentTimeInMinutes = currentHour * 60 + currentMin;
-
         if (eventData.eventMode === true) {
             if (!eventData.id) {
                 // Event has no ID, treat as inactive
@@ -638,34 +706,8 @@ function checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, da
             return;
         }
 
-        if (!dayNumbers.includes(currentDay)) {
-            if (runtime.io) {
-                runtime.io.emit(Events.IoEventTypes.SCHEDULER_ACTIVE, {
-                    schedulerId: schedulerId,
-                    deviceName: device.name,
-                    eventIndex: eventIndex,
-                    eventId: eventData.id,
-                    eventData: eventData,
-                    active: false
-                });
-            }
-            return;
-        }
-
         if (!eventData.endTime) {
             return;
-        }
-
-        const [startHour, startMin] = eventData.startTime.split(':').map(Number);
-        const [endHour, endMin] = eventData.endTime.split(':').map(Number);
-        const startTimeInMinutes = startHour * 60 + startMin;
-        const endTimeInMinutes = endHour * 60 + endMin;
-
-        let isActive = false;
-        if (endTimeInMinutes > startTimeInMinutes) {
-            isActive = currentTimeInMinutes >= startTimeInMinutes && currentTimeInMinutes < endTimeInMinutes;
-        } else {
-            isActive = currentTimeInMinutes >= startTimeInMinutes || currentTimeInMinutes < endTimeInMinutes;
         }
 
         if (runtime.io) {
@@ -675,7 +717,7 @@ function checkAndNotifyEventState(schedulerId, device, eventData, eventIndex, da
                 eventIndex: eventIndex,
                 eventId: eventData.id,
                 eventData: eventData,
-                active: isActive
+                active: isTimerActive(event, new Date())
             });
         }
     } catch (error) {
@@ -879,54 +921,36 @@ function checkIfAnyEventActive(schedules) {
     }
 
     const now = new Date();
-    const currentDay = now.getDay();
-    const currentMonth = now.getMonth(); // 0-11
-    const currentDate = now.getDate(); // 1-31
-    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    return schedules.some(event => isTimerActive(event, now));
+}
 
-    for (const event of schedules) {
-        // Check day-of-week mode
-        if (!event.monthMode && event.days && event.days.length > 0) {
-            if (event.days[currentDay] !== true) {
-                continue;
-            }
-        }
-        // Check month mode
-        else if (event.monthMode && event.months && event.daysOfMonth) {
-            if (event.months[currentMonth] !== true || event.daysOfMonth[currentDate - 1] !== true) {
-                continue;
-            }
-        }
-        else {
-            continue;
-        }
+function previousDay(date) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
+}
 
-        if (event.eventMode === true) {
-            continue;
-        }
+function isScheduledDay(event, date) {
+    if (event.monthMode) {
+        return event.months?.[date.getMonth()] === true && event.daysOfMonth?.[date.getDate() - 1] === true;
+    }
+    return event.days?.[date.getDay()] === true;
+}
 
-        if (!event.endTime) {
-            continue;
-        }
-
-        const [startHour, startMin] = event.startTime.split(':').map(Number);
-        const [endHour, endMin] = event.endTime.split(':').map(Number);
-        const startMinutes = startHour * 60 + startMin;
-        const endMinutes = endHour * 60 + endMin;
-
-        let inRange = false;
-        if (endMinutes < startMinutes) {
-            inRange = currentMinutes >= startMinutes || currentMinutes < endMinutes;
-        } else {
-            inRange = currentMinutes >= startMinutes && currentMinutes < endMinutes;
-        }
-
-        if (inRange) {
-            return true;
-        }
+function isTimerActive(event, now) {
+    if (event.eventMode === true || !event.startTime || !event.endTime) {
+        return false;
     }
 
-    return false;
+    const [startHour, startMin] = event.startTime.split(':').map(Number);
+    const [endHour, endMin] = event.endTime.split(':').map(Number);
+    const startMinutes = startHour * 60 + startMin;
+    const endMinutes = endHour * 60 + endMin;
+    const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+    if (endMinutes < startMinutes) {
+        return (currentMinutes >= startMinutes && isScheduledDay(event, now)) ||
+            (currentMinutes < endMinutes && isScheduledDay(event, previousDay(now)));
+    }
+    return currentMinutes >= startMinutes && currentMinutes < endMinutes && isScheduledDay(event, now);
 }
 
 /**
@@ -1342,12 +1366,25 @@ function stopScheduler(schedulerId) {
     let cancelled = 0;
 
     for (const [jobId, job] of activeJobs) {
-        if (jobId.startsWith(schedulerId)) {
+        if (jobId.startsWith(`${schedulerId}_`)) {
             job.cancel();
             activeJobs.delete(jobId);
             cancelled++;
         }
     }
+}
+
+function stopAllSchedulers() {
+    for (const job of activeJobs.values()) {
+        job.cancel();
+    }
+    activeJobs.clear();
+    for (const [eventKey, activeData] of activeEventModeSchedules) {
+        if (activeData.interval) clearInterval(activeData.interval);
+        if (activeData.endTimeout) clearTimeout(activeData.endTimeout);
+        activeEventModeSchedules.delete(eventKey);
+    }
+    return Promise.resolve();
 }
 
 /**
@@ -1358,13 +1395,20 @@ async function removeScheduler(schedulerId) {
         const schedulers = await runtime.schedulerStorage.getAllSchedulers();
         const scheduler = schedulers.find(s => s.id === schedulerId);
 
+        stopScheduler(schedulerId);
+
+        for (const [eventKey, activeData] of activeEventModeSchedules) {
+            if (activeData.schedulerId !== schedulerId) continue;
+            if (activeData.interval) clearInterval(activeData.interval);
+            if (activeData.endTimeout) clearTimeout(activeData.endTimeout);
+            activeEventModeSchedules.delete(eventKey);
+        }
+
         if (scheduler?.data?.settings?.devices) {
             for (const device of scheduler.data.settings.devices) {
                 await writeTagFromEvent(device.variableId, 0, 'Scheduler deleted');
             }
         }
-
-        stopScheduler(schedulerId);
 
     } catch (error) {
         logger.error(`Error in removeScheduler: ${error.message}`);
@@ -1602,7 +1646,10 @@ async function handleRunScript(action) {
 
 module.exports = {
     init,
+    loadSchedulers,
+    reconcileProjectSchedulers,
     updateScheduler,
     stopScheduler,
+    stopAllSchedulers,
     removeScheduler
 };

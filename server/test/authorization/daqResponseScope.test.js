@@ -34,6 +34,7 @@ function createRuntime(getNodeValues) {
         path,
         jsonwebtoken: { verify: token => ({ id: token, groups: 1 }) },
         './localization': { init() {} },
+        './devices/tag-permission': require('../../runtime/devices/tag-permission'),
         './storage/daqstorage': {
             init() {},
             getNodeValues(...args) {
@@ -47,6 +48,8 @@ function createRuntime(getNodeValues) {
         'recipes/recipe-storage', 'recipes/recipe-service']) {
         dependencies[`./${name}`] = { init: () => Promise.resolve() };
     }
+    // every user exists with the groups of the test tokens
+    dependencies['./users'] = { init: () => Promise.resolve(), onUserChange() {}, getUserCache: () => ({ groups: 1 }) };
     for (const name of ['alarms', 'notificator', 'scripts', 'jobs']) {
         dependencies[`./${name}`] = { create: () => ({}) };
     }

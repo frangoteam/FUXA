@@ -122,12 +122,13 @@
                 <ng-container matColumnDef="logger">
                     <mat-header-cell *matHeaderCellDef mat-sort-header> </mat-header-cell>
                     <mat-cell *matCellDef="let element">
-                        <div *ngIf="element.daq">
-                            <ng-container *ngIf="element.daq.restored">
-                                <mat-icon>settings_backup_restore</mat-icon>
+                        <div>
+                            <mat-icon *ngIf="hasPermission(element)" (click)="onEditPermission(element)" matTooltip="{{'device.list-permission' | translate}}">lock</mat-icon>
+                            <ng-container *ngIf="element.daq?.restored">
+                                <mat-icon (click)="onEditOptions(element)">settings_backup_restore</mat-icon>
                             </ng-container>
-                            <ng-container *ngIf="element.daq.enabled">
-                                <mat-icon>storage</mat-icon>
+                            <ng-container *ngIf="element.daq?.enabled">
+                                <mat-icon (click)="onEditOptions(element)">storage</mat-icon>
                                 <span *ngIf="element.daq.interval" style="display: inline-block;vertical-align: super;">
                                     {{element.daq.interval}} s
                                 </span>
@@ -156,6 +157,9 @@
                         <mat-menu #options="matMenu" xPosition="before">
                             <button *ngIf="!readonly && isWithOptions" mat-menu-item class="context-menu" (click)="onEditOptions(element)">
                                 {{'device.list-options' | translate}}
+                            </button>
+                            <button *ngIf="!readonly" mat-menu-item class="context-menu" (click)="onEditPermission(element)">
+                                {{'device.list-permission' | translate}}
                             </button>
                             <button mat-menu-item class="context-menu" (click)="onCopyTagToClipboard(element)">
                                 {{'device.list-clipboard' | translate}}

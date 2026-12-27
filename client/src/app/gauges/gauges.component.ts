@@ -76,7 +76,7 @@ export class GaugesManager {
     HtmlImageComponent.TypeTag, HtmlInputComponent.TypeTag, PanelComponent.TypeTag, HtmlSelectComponent.TypeTag, HtmlSwitchComponent.TypeTag];
     // list of gauges tags to check who as events like mouse click
     static GaugeWithActions = [ApeShapesComponent, PipeComponent, ProcEngComponent, ShapesComponent, HtmlButtonComponent, HtmlSelectComponent,
-        ValueComponent, HtmlInputComponent, GaugeSemaphoreComponent, HtmlImageComponent, PanelComponent, HtmlVideoComponent];
+        ValueComponent, HtmlInputComponent, HtmlSwitchComponent, GaugeSemaphoreComponent, HtmlImageComponent, PanelComponent, HtmlVideoComponent];
     // list of gauges components
     static Gauges = [ValueComponent, HtmlInputComponent, HtmlButtonComponent, HtmlBagComponent,
         HtmlSelectComponent, HtmlChartComponent, GaugeProgressComponent, GaugeSemaphoreComponent, ShapesComponent, ProcEngComponent, ApeShapesComponent,
@@ -244,6 +244,8 @@ export class GaugesManager {
             HtmlImageComponent.detectChange(ga, true);
         } else if (ga.type.startsWith(HtmlVideoComponent.TypeTag)) {
             HtmlVideoComponent.initElement(ga);
+        } else if (ga.type.startsWith(PanelComponent.TypeTag)) {
+            PanelComponent.detectChange(ga);
         } else if (elementWithLanguageText) {
             GaugeBaseComponent.setLanguageText(elementWithLanguageText, ga.property?.text);
         } else if (ga.type.startsWith(HtmlInputComponent.TypeTag)) {
@@ -489,8 +491,8 @@ export class GaugesManager {
     }
 
 
-    getBindSignalsValue(ga: GaugeSettings): Variable[] {
-        let signals = this.getBindSignals(ga);
+    getBindSignalsValue(ga: GaugeSettings, sourceDeviceTags?: Tag[]): Variable[] {
+        let signals = this.getBindSignals(ga, sourceDeviceTags);
         let result = [];
         if (signals) {
             signals.forEach(sigId => {

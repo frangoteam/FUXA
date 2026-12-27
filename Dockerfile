@@ -11,6 +11,9 @@ FROM node:22-bookworm AS server-builder
 # Define build arguments with defaults
 ARG NODE_SNAP=false
 ARG INSTALL_ODBC=true
+# Node-RED is an optional plugin in FUXA; the image ships it preinstalled.
+# Default "4" installs the latest 4.x release.
+ARG NODE_RED_VERSION=4
 
 WORKDIR /usr/src/app/FUXA
 
@@ -28,6 +31,9 @@ RUN npm prune --production
 
 # Optional Snap7 installation
 RUN if [ "$NODE_SNAP" = "true" ]; then npm install node-snap7; fi
+
+# Preinstall Node-RED (saved to the image's package.json so later installs keep it)
+RUN npm install --no-audit --no-fund node-red@${NODE_RED_VERSION}
 
 # Force rebuild of SQLite for the container
 RUN npm install --build-from-source --sqlite=/usr/bin sqlite3

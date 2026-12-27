@@ -75,7 +75,15 @@ function ADSclient(_data, _logger, _events, _runtime) {
                                 routerTcpPort: ipRouterPort || 48898    //PLC needs to have this port opened. Test disabling all firewalls if problems
                             }
                         }
+                        // FUXA already retries the connection (device.js checkStatus, with backoff):
+                        // the ads-client built-in reconnection would run in parallel and keep going
+                        // forever on clients that FUXA has already replaced.
+                        options.autoReconnect = false;
+                        // Dispose the previous client: otherwise every retry leaves one behind,
+                        // with its own socket, timers and reconnection loop.
+                        _disposeClient(client);
                         client = new ads.Client(options);
+                        const thisClient = client;
                         _clearVarsValue();
                         client.connect().then((res) => {
                             logger.info(`'${data.name}' connected to ${res.targetAmsNetId}!`);
@@ -98,6 +106,7 @@ function ADSclient(_data, _logger, _events, _runtime) {
                         }).catch((err) => {
                             connected = false;
                             logger.error(`'${data.name}' try to connect error! ${err}`);
+                            _disposeClient(thisClient);
                             _checkWorking(false);
                             _emitStatus('connect-error');
                             reject(err);
@@ -114,7 +123,7 @@ function ADSclient(_data, _logger, _events, _runtime) {
                             connected = true;
                             logger.warn(`'${data.name}' client reconnecting ... ${data.property.address}`, true);
                         });
-                        client.on("ads-client-error", function (err) {
+                        client.on("client-error", function (err) {
                             logger.error(`'${data.name}' error! ${err}`);
                         });
                     } else {
@@ -280,14 +289,15 @@ function ADSclient(_data, _logger, _events, _runtime) {
     this.setValue = async (tagId, value) => {
         if (client && client.connection.connected && data.tags[tagId]) {
             try {
-                var valueToSend = await deviceUtils.tagRawCalculator(_toValue(data.tags[tagId].type, value), data.tags[tagId]);
+                var valueToSend = await deviceUtils.tagRawCalculator(_toValue(data.tags[tagId].type, value), data.tags[tagId], runtime);
                 logger.info(`Writing ${valueToSend} to: '${data.tags[tagId].address}'`)
-                const res = await client.writeValue(data.tags[tagId].address, valueToSend)
-
+                await client.writeValue(data.tags[tagId].address, valueToSend);
+                return true;
             } catch (err) {
                 logger.error(`'${data.name}' setValue error! ${err}`);
             }
         }
+        return false;
     }
 
     /**
@@ -390,7 +400,7 @@ function ADSclient(_data, _logger, _events, _runtime) {
         for (var id in data.tags) {
         		// logger.warn(`Tag ${id} has raw value ${data.tags[id].rawValue}`);
             if (!utils.isNullOrUndefined(data.tags[id].rawValue)) {
-              data.tags[id].value = await deviceUtils.tagValueCompose(data.tags[id].rawValue, data.tags[id]);
+              data.tags[id].value = await deviceUtils.tagValueCompose(data.tags[id].rawValue, varsValue[id] ? varsValue[id].value : null, data.tags[id], runtime);
               if (this.addDaq && deviceUtils.tagDaqToSave(data.tags[id], timestamp)) {
                   result[id] = data.tags[id];
               }
@@ -422,6 +432,22 @@ function ADSclient(_data, _logger, _events, _runtime) {
      * Used to manage the async connection and polling automation (that not overloading)
      * @param {*} check
      */
+    /**
+     * Release an ADS client: remove its listeners and drop the connection immediately,
+     * so that no socket, timer or reconnection loop survives it
+     */
+    var _disposeClient = function (adsClient) {
+        if (!adsClient) {
+            return;
+        }
+        try {
+            adsClient.removeAllListeners();
+            adsClient.disconnect(true).catch(() => { });
+        } catch (err) {
+            logger.error(`'${data.name}' dispose client error! ${err}`);
+        }
+    }
+
     var _checkWorking = function (check) {
         if (check && working) {
             overloading++;
@@ -449,11 +475,23 @@ function ADSclient(_data, _logger, _events, _runtime) {
      */
     var _toValue = function (type, value) {
         switch (type) {
-            case Datatypes.boolean:
-                if (value && value.toLowerCase() !== 'false') {
+            case Datatypes.boolean: {
+                if (typeof value === 'boolean') {
+                    return value ? 1 : 0;
+                }
+                if (typeof value === 'number') {
+                    return (!Number.isNaN(value) && value !== 0) ? 1 : 0;
+                }
+                const text = String(value ?? '').trim().toLowerCase();
+                if (text === 'true' || text === 'on') {
                     return 1;
                 }
-                return 0;
+                if (text === 'false' || text === 'off') {
+                    return 0;
+                }
+                const number = parseFloat(text);
+                return (!Number.isNaN(number) && number !== 0) ? 1 : 0;
+            }
             case Datatypes.number:
                 return parseFloat(value);
             default:

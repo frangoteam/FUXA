@@ -240,14 +240,15 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                 }
                 memItemsMap[id] = memory[memaddr].Items[offset];
                 memItemsMap[id].format = data.tags[id].format;
-                stepsMap[parseInt(data.tags[id].memaddress) + offset] = { size: datatypes[data.tags[id].type].WordLen, offset: offset };
+                const stepKey = parseInt(data.tags[id].memaddress) + offset;
+                // tags of different type can have the same address: keep the widest
+                stepsMap[stepKey] = { size: Math.max(stepsMap[stepKey]?.size || 0, datatypes[data.tags[id].type].WordLen), offset: offset };
             } catch (err) {
                 logger.error(`'${data.name}' load error! ${err}`);
             }
         }
         // for fragmented
         let lastStart = -1;             // last start address
-        let lastMemAdr = -1;
         let nextAdr = -1;
         Object.keys(stepsMap).sort((a, b) => { return a - b; }).forEach(function (key) {
             try {
@@ -260,14 +261,13 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                     let mits = new MemoryItems();
                     mits.Start = lastStart - getMemoryAddress(lastStart, false);
                     mits.MaxSize = lastAdrSize - lastStart;
-                    var token = Math.trunc(offset / TOKEN_LIMIT);
-                    lastMemAdr = getMemoryAddress(lastStart, true, token);
-                    mits.Items = getMemoryItems(memory[lastMemAdr].Items, mits.Start, mits.MaxSize);
+                    mits.Items = getRangeItems(lastStart, mits.Start, mits.MaxSize);
                     mixItemsMap[lastStart] = mits;
                 } else if (mixItemsMap[lastStart]) {
                     // to attach of exist range
-                    mixItemsMap[lastStart].MaxSize = lastAdrSize - lastStart;
-                    mixItemsMap[lastStart].Items = getMemoryItems(memory[lastMemAdr].Items, mixItemsMap[lastStart].Start, mixItemsMap[lastStart].MaxSize);
+                    // (a wider tag already in the range can end after this one)
+                    mixItemsMap[lastStart].MaxSize = Math.max(mixItemsMap[lastStart].MaxSize, lastAdrSize - lastStart);
+                    mixItemsMap[lastStart].Items = getRangeItems(lastStart, mixItemsMap[lastStart].Start, mixItemsMap[lastStart].MaxSize);
                 }
                 nextAdr = adr + stepsMap[key].size;
             } catch (err) {
@@ -347,7 +347,11 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         }
                         val = Buffer.from(bufVal);
                     } else {
-                        val = bufVal;
+                        val = _formatScriptValue(data.tags[sigid], bufVal);
+                        if (val === undefined) {
+                            logger.error(`'${data.tags[sigid].name}' setValue script error, returned value invalid (${_describeValue(bufVal)}), must be a number or a byte array`);
+                            return false;
+                        }
                     }
                 } catch (error) {
                     logger.error(`'${data.tags[sigid].name}' setValue script error! ${error.toString()}`);
@@ -557,7 +561,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         });
                     }
                     resolve(vars);
-                }, reason => {
+                }).catch(reason => {
                     reject(reason);
                 });
             } else if (memoryAddress === ModbusMemoryAddress.DigitalInputs) {          // Digital Inputs (Read 100001-165536)
@@ -572,26 +576,22 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         });
                     }
                     resolve(vars);
-                }, reason => {
+                }).catch(reason => {
                     reject(reason);
                 });
             } else if (memoryAddress === ModbusMemoryAddress.InputRegisters) {          // Input Registers (Read  300001-365536)
                 client.readInputRegisters(start, size).then(res => {
                     if (res.data) {
                         vars.map(v => {
-                            try {
-                                let byteoffset = (v.offset - start) * 2;
-                                let buffer = Buffer.from(res.buffer.slice(byteoffset, byteoffset + datatypes[v.type].bytes))
-                                let value = datatypes[v.type].parser(buffer);
-                                v.changed = value !== v.rawValue;
-                                v.rawValue = value;
-                            } catch (err) {
-                                console.error(err);
-                            }
+                            let byteoffset = (v.offset - start) * 2;
+                            let buffer = Buffer.from(res.buffer.slice(byteoffset, byteoffset + datatypes[v.type].bytes))
+                            let value = datatypes[v.type].parser(buffer);
+                            v.changed = value !== v.rawValue;
+                            v.rawValue = value;
                         });
                     }
                     resolve(vars);
-                }, reason => {
+                }).catch(reason => {
                     reject(reason);
                 });
             } else if (memoryAddress === ModbusMemoryAddress.HoldingRegisters) {          // Holding Registers (Read/Write  400001-465535)
@@ -606,7 +606,7 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                         });
                     }
                     resolve(vars);
-                }, reason => {
+                }).catch(reason => {
                     console.error(reason);
                     reject(reason);
                 });
@@ -614,6 +614,53 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                 reject();
             }
         });
+    }
+
+    /**
+     * Normalize the value returned by a scale write script
+     * Buffer is written as is, number (or numeric string) of a multi-register type is formatted
+     * with the Tag type (byte/word order), Coil, Bool and String are passed as before
+     * return undefined if the value can't be written
+     * @param {*} tag
+     * @param {*} value
+     */
+    var _formatScriptValue = function (tag, value) {
+        if (Buffer.isBuffer(value)) {
+            return value;
+        }
+        if (utils.isNullOrUndefined(value)) {
+            return undefined;
+        }
+        const datatype = datatypes[tag.type];
+        if (parseInt(tag.memaddress) === ModbusMemoryAddress.CoilStatus || !datatype || tag.type === 'Bool' || tag.type === 'String') {
+            return value;
+        }
+        let num = value;
+        if (typeof value === 'boolean') {
+            num = Number(value);
+        } else if (typeof value === 'string' && value.trim() !== '') {
+            num = Number(value);
+        }
+        if (typeof num !== 'number' || !Number.isFinite(num)) {
+            return undefined;
+        }
+        if (datatype.WordLen > 1) {
+            return datatype.formatter(num);
+        }
+        return Math.round(num);
+    }
+
+    var _describeValue = function (value) {
+        if (value === null) {
+            return 'null';
+        }
+        if (typeof value === 'number') {
+            return `number ${value}`;
+        }
+        if (typeof value === 'string') {
+            return `string ${JSON.stringify(value)}`;
+        }
+        return typeof value;
     }
 
     /**
@@ -636,6 +683,10 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
             } else if (memoryAddress === ModbusMemoryAddress.InputRegisters) {          // Input Registers (Read  300001-365536)
                 reject();
             } else if (memoryAddress === ModbusMemoryAddress.HoldingRegisters) {
+                if (utils.isNullOrUndefined(value)) {
+                    reject(new Error('invalid value to write'));
+                    return;
+                }
                 // Utiliser forceFC16 depuis la config du device
                 if (value.length > 2 || data.property.forceFC16) {
                     client.writeRegisters(start, value).then(res => {
@@ -821,6 +872,25 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
         for (var itemidx in items) {
             if (items[itemidx].offset >= start && items[itemidx].offset < start + size) {
                 result[itemidx] = items[itemidx];
+            }
+        }
+        return result;
+    }
+    /**
+     * Return the Items of a fragmented range, which can cross TOKEN_LIMIT boundaries:
+     * the items are collected from every memory token the range covers, not only the first one
+     * @param {*} rangeStart - start address of the range (memory address + offset), to get the memory type
+     * @param {*} start - first offset of the range
+     * @param {*} size - size of the range
+     * @returns
+     */
+    const getRangeItems = function (rangeStart, start, size) {
+        let result = {};
+        const lastToken = Math.trunc((start + size - 1) / TOKEN_LIMIT);
+        for (let token = Math.trunc(start / TOKEN_LIMIT); token <= lastToken; token++) {
+            const mem = memory[getMemoryAddress(rangeStart, true, token)];
+            if (mem) {
+                Object.assign(result, getMemoryItems(mem.Items, start, size));
             }
         }
         return result;

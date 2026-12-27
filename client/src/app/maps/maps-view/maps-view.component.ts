@@ -56,6 +56,10 @@ export class MapsViewComponent implements AfterViewInit, OnDestroy {
 
     private openPopups = [];
     private currentPopup: L.Popup | null = null;
+    /** card popups open at the same time, by location id */
+    private cardPopups = new Map<string, { popup: L.Popup; viewId: string; mapped: boolean }>();
+    /** last z-index given to a popup, the one in front */
+    private popupZIndex = 0;
 
     constructor(
         private resolver: ComponentFactoryResolver,
@@ -105,6 +109,9 @@ export class MapsViewComponent implements AfterViewInit, OnDestroy {
     ngOnDestroy() {
         this.destroy$.next(null);
         this.destroy$.complete();
+        // destroy the card views still open (they are attached to the application, not to this component)
+        Array.from(this.cardPopups.values()).forEach(card => card.popup.close());
+        this.cardPopups.clear();
     }
 
     reload() {
@@ -246,8 +253,10 @@ export class MapsViewComponent implements AfterViewInit, OnDestroy {
     }
 
     closeAllPopups() {
-        this.openPopups.forEach(popup => popup.close());
+        // iterate over a copy: closing a popup fires 'popupclose', which removes it from openPopups
+        [...this.openPopups].forEach(popup => popup.close());
         this.openPopups.length = 0;
+        Array.from(this.cardPopups.values()).forEach(card => card.popup.close());
     }
 
     showContextMenu(event: L.LeafletMouseEvent, marker?: L.Marker): void {
@@ -265,6 +274,7 @@ export class MapsViewComponent implements AfterViewInit, OnDestroy {
     }
 
     onClickMarker(location: MapsLocation, marker: L.Marker) {
+        // the open cards stay open, only the marker menu is closed before opening another popup
         if (this.currentPopup) {
             this.currentPopup.on('remove', () => {
                 this.currentPopup = null;
@@ -327,6 +337,7 @@ export class MapsViewComponent implements AfterViewInit, OnDestroy {
         }).setLatLng([location.latitude, location.longitude])
             .setContent(container)
             .openOn(this.map);
+        this.bringPopupToFront(this.currentPopup);
         this.currentPopup.on('remove', () => {
             this.currentPopup = null;
         });
@@ -334,9 +345,23 @@ export class MapsViewComponent implements AfterViewInit, OnDestroy {
 
     createCardPopup(location: MapsLocation, marker?: L.Marker) {
         setTimeout(() => {
-            let viewIdToBind = 'map' + location?.viewId;
-            if (!location?.viewId || document.getElementById(viewIdToBind)) {
+            const view = this.hmi?.views?.find(v => v.id === location?.viewId);
+            if (!view) {
                 return;
+            }
+            if (this.cardPopups.has(location.id)) {
+                this.bringPopupToFront(this.cardPopups.get(location.id).popup);
+                return;
+            }
+            const variablesMapping = Utils.clone(location.variablesMapping || []);
+            const mapped = variablesMapping.some(mapping => !!mapping?.from?.variableId);
+            if (!mapped) {
+                // without mapping the view keeps the project ids: two cards of the same view would share them
+                this.cardPopups.forEach(card => {
+                    if (card.viewId === view.id && !card.mapped) {
+                        card.popup.close();
+                    }
+                });
             }
             const container = document.createElement('div');
             const factory = this.resolver.resolveComponentFactory(FuxaViewComponent);
@@ -344,27 +369,44 @@ export class MapsViewComponent implements AfterViewInit, OnDestroy {
 
             componentRef.instance.gaugesManager = this.gaugesManager;
             componentRef.instance.hmi = this.hmi;
-            componentRef.instance.view = this.hmi.views.find(view => view.id === location.viewId);
+            componentRef.instance.view = view;
             componentRef.instance.child = true;
-            container.setAttribute('id', viewIdToBind);
+            componentRef.instance.variablesMapping = variablesMapping;
+            // unique ids for each card, so cards of the same view bound to different tags don't conflict
+            componentRef.instance.viewIdPrefix = `map_${location.id}-`;
+            container.setAttribute('id', 'map' + location.id);
             this.appRef.attachView(componentRef.hostView);
             container.appendChild((componentRef.hostView as any).rootNodes[0]);
 
-            container.style.width = componentRef.instance.view.profile.width + 'px';
+            container.style.width = view.profile.width + 'px';
 
-            this.currentPopup = L.popup({
+            const popup = L.popup({
                 autoClose: false,
                 closeOnClick: false,
                 offset: L.point(0, -20)
             }).setLatLng([location.latitude, location.longitude])
-                .setContent(container)
-                .openOn(this.map);
-            this.currentPopup.on('remove', () => {
+                .setContent(container);
+            this.cardPopups.set(location.id, { popup, viewId: view.id, mapped });
+            popup.on('remove', () => {
                 this.appRef.detachView(componentRef.hostView);
                 componentRef.destroy();
-                this.currentPopup = null;
+                this.cardPopups.delete(location.id);
             });
+            popup.openOn(this.map);
+            this.bringPopupToFront(popup);
+            // a click (or touch) on the card brings it in front of the other open cards
+            popup.getElement()?.addEventListener('pointerdown', () => this.bringPopupToFront(popup), true);
         }, 250);
+    }
+
+    /**
+     * raise the popup above the others with the z-index, without moving it in the DOM (it would break the click in the card)
+     */
+    private bringPopupToFront(popup: L.Popup) {
+        const element = popup?.getElement();
+        if (element) {
+            element.style.zIndex = `${++this.popupZIndex}`;
+        }
     }
 
     onCloseAllPopup() {

@@ -7,6 +7,7 @@ const authJwt = require('../jwt-helper');
 const fs = require('fs');
 const path = require('path');
 const { resolveWithin } = require('../path-helper');
+const tagPermission = require('../../runtime/devices/tag-permission');
 var runtime;
 var secureFnc;
 var checkGroupsFnc;
@@ -86,8 +87,18 @@ module.exports = {
                     if (tagsIds) {
                         var errors = '';
                         var result = [];
+                        // tag permission: only if configured, otherwise as before
+                        const denied = tagPermission.isActive() ? tagPermission.createDenied() : null;
+                        if (denied) {
+                            denied.read = tagPermission.getDeniedRead(permission, tagsIds);
+                        }
                         for (const tagId of tagsIds) {
                             try {
+                                if (denied && denied.read.has(tagId)) {
+                                    // not authorized: value null (no error), signaled by header
+                                    result.push({id: tagId, value: null});
+                                    continue;
+                                }
                                 const value = runtime.devices.getTagValue(tagId, true);
                                 if (value) {
                                     result.push(value);
@@ -101,6 +112,9 @@ module.exports = {
                         }
                         if (errors) {
                             runtime.logger.error("api get getTagValue: " + 'id not found!' + errors);
+                        }
+                        if (denied) {
+                            tagPermission.setResponseHeader(res, denied);
                         }
                         res.json(result);
                     } else {

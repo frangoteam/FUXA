@@ -49,12 +49,18 @@ function registerRuntime(io, log) {
         path, jsonwebtoken: jwt, './localization': { init },
         './storage/daqstorage': { init, getNodeValues: () => Promise.resolve([]) }
     };
+    // tag permissions not in use: every check passes (the feature has its own tests)
+    dependencies['./devices/tag-permission'] = {
+        isActive: () => false, canRead: () => true, canWrite: () => true
+    };
     dependencies['./devices'] = { init, getDevicesValues: () => ({}) };
     for (const name of ['project', 'users', 'apikeys', 'plugins',
         'scheduler/scheduler-storage', 'scheduler/scheduler-service',
         'recipes/recipe-storage', 'recipes/recipe-service']) {
         dependencies[`./${name}`] = { init };
     }
+    // every user exists with the groups of the test tokens
+    dependencies['./users'] = { init: () => Promise.resolve(), onUserChange() {}, getUserCache: () => ({ groups: 1 }) };
     for (const name of ['alarms', 'notificator', 'scripts', 'jobs']) {
         dependencies[`./${name}`] = { create: () => ({}) };
     }

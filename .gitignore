@@ -92,3 +92,5 @@ server/_widgets
 
 .agents/
 AGENTS.md
+# Claude Code local settings
+.claude/

@@ -2,17 +2,43 @@
 
 ## Overview
 
-FUXA includes full Node-RED integration, allowing you to create powerful automation flows that interact with your SCADA system.
+FUXA integrates with Node-RED (an optional plugin), allowing you to create powerful automation flows that interact with your SCADA system.
 
 ## Setup and Installation
 
-### Node-RED in FUXA
-Node-RED is automatically included with FUXA and requires no additional installation. Access it through the FUXA settings menu.
+### Installing Node-RED
+
+Since FUXA 1.3.7 Node-RED is an optional plugin:
+
+- **Docker image**: Node-RED is already installed, you only need to enable it.
+- **npm or source installation**: install it from FUXA, or manually on the server.
+
+**From FUXA** (the server needs internet access):
+
+1. Open the editor and go to **Setup → Plugins**
+2. Install `node-red`
+3. Restart FUXA
+
+**Manually**: run `npm install node-red@4.1.18` in the FUXA `server` folder, then restart FUXA.
+
+### Enabling Node-RED
+
+Node-RED is disabled by default:
+
+1. Open the editor and go to **Setup → Settings → System**
+2. Set **Node-RED** to enabled and save
+3. Restart FUXA
+
+### Updating from FUXA 1.3.6 or earlier
+
+Up to version 1.3.6 Node-RED was installed together with FUXA. After the update of an npm
+or source installation, install the plugin as described above. The existing flows are kept:
+they are stored in the FUXA work directory (by default `_appdata/node-red`).
 
 ### Installing Dashboard 2
 Dashboard 2 must be installed separately if needed:
 
-1. Open Node-RED editor (via FUXA settings)
+1. Open the Node-RED editor (**Setup → Node-RED Flows**)
 2. Click the menu (☰) → **Manage Palette**
 3. Search for: `@flowfuse/node-red-dashboard`
 4. Click **Install**
@@ -20,7 +46,7 @@ Dashboard 2 must be installed separately if needed:
 
 ### Required Dependencies
 - **@flowfuse/node-red-dashboard**: For modern dashboard creation
-- **node-red-contrib-fuxa**: Automatically included (provides FUXA integration nodes)
+- **node-red-contrib-fuxa**: Included in FUXA, no installation needed (provides FUXA integration nodes)
 
 ### Optional ping requests in Docker
 
@@ -84,7 +110,7 @@ but their Node-RED packages still need to be installed separately. If ping repor
 policy. Installing the executable does not change container capabilities.
 
 ### Configuration
-No additional configuration is required. Node-RED automatically connects to FUXA's runtime environment.
+Once Node-RED is installed and enabled, no additional configuration is required. It automatically connects to FUXA's runtime environment.
 
 ### Security and Access Mode
 Node-RED access can be configured when FUXA security is enabled.
@@ -103,13 +129,10 @@ Node-RED access can be configured when FUXA security is enabled.
 ## Accessing Node-RED
 
 ### Node-RED Editor
-Access the Node-RED flow editor through the FUXA settings:
+1. Open the FUXA editor and go to **Setup**
+2. Click **Node-RED Flows**
 
-1. Click the **Settings** button in FUXA
-2. Navigate to **Node-RED** section
-3. Click **Open Node-RED Editor**
-
-This opens the Node-RED flow editor in a new window/tab.
+The button is disabled if Node-RED is not installed or not enabled.
 
 ### Dashboard 2
 **Note**: Dashboard 2 is not installed by default and must be installed separately.
@@ -630,6 +653,11 @@ All nodes output errors to the debug tab. Common error patterns:
 ```
 
 ## Troubleshooting
+
+### Node-RED Flows Button Disabled
+**Problem**: The **Node-RED Flows** button in the Setup is disabled
+
+**Solution**: Check that the `node-red` plugin is installed (**Setup → Plugins**) and that Node-RED is enabled (**Setup → Settings → System**), then restart FUXA.
 
 ### Dashboard Not Loading
 **Problem**: `/dashboard` shows error or blank page

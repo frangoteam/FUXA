@@ -12,6 +12,7 @@ const Events = require('../../runtime/events');
 const utils = require('../../runtime/utils');
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
+const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
 const SECRET = 'daq-session-fixture-only';
 
 function waitForEvent(client, event, predicate = () => true) {
@@ -42,18 +43,24 @@ function loadBrowserClient() {
     return context.io;
 }
 
-function registerRuntime(io, getNodeValues) {
+function registerRuntime(io, getNodeValues, settings = {}) {
     const init = () => Promise.resolve();
     const dependencies = {
         bluebird: require('bluebird'), './events': Events, './utils': utils,
         path, jsonwebtoken: jwt, './localization': { init },
         './storage/daqstorage': { init, getNodeValues }
     };
+    // tag permissions not in use: every check passes (the feature has its own tests)
+    dependencies['./devices/tag-permission'] = {
+        isActive: () => false, canRead: () => true, canWrite: () => true
+    };
     for (const name of ['devices', 'project', 'users', 'apikeys', 'plugins',
         'scheduler/scheduler-storage', 'scheduler/scheduler-service',
         'recipes/recipe-storage', 'recipes/recipe-service']) {
         dependencies[`./${name}`] = { init };
     }
+    // every user exists with the groups of the test tokens
+    dependencies['./users'] = { init: () => Promise.resolve(), onUserChange() {}, getUserCache: () => ({ groups: 1 }) };
     for (const name of ['alarms', 'notificator', 'scripts', 'jobs']) {
         dependencies[`./${name}`] = { create: () => ({}) };
     }
@@ -66,8 +73,11 @@ function registerRuntime(io, getNodeValues) {
         }
     };
     vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });
-    context.module.exports.init(io, { authJwt: { secretCode: SECRET } },
-        { secureEnabled: true }, { info() {}, warn() {}, error() {} }, new EventEmitter());
+    context.module.exports.init(io, { authJwt: {
+        secretCode: SECRET,
+        getGuestToken: () => jwt.sign({ id: 'guest', groups: 0 }, SECRET, { expiresIn: '1m' })
+    } },
+        { secureEnabled: true, ...settings }, { info() {}, warn() {}, error() {} }, new EventEmitter());
 }
 
 describe('DAQ history over real Socket.IO sessions', () => {
@@ -77,14 +87,14 @@ describe('DAQ history over real Socket.IO sessions', () => {
     let a;
     let b;
 
-    async function start(getNodeValues) {
+    async function start(getNodeValues, settings) {
         calls = [];
         const server = http.createServer();
         io = new Server(server, { serveClient: false, transports: ['websocket'] });
         registerRuntime(io, (...args) => {
             calls.push(args);
             return getNodeValues(...args);
-        });
+        }, settings);
         io.on('connection', socket => {
             // Acknowledgements provide an ordering barrier on each connection:
             // assert absence only after earlier outbound packets have arrived.
@@ -95,11 +105,13 @@ describe('DAQ history over real Socket.IO sessions', () => {
             server.listen(0, '127.0.0.1', resolve);
         });
         const connect = loadBrowserClient();
-        async function session(id) {
+        async function session(id, authenticated = true) {
             const client = connect(`http://127.0.0.1:${server.address().port}`, {
                 transports: ['websocket'], reconnection: false, forceNew: true,
                 autoConnect: false, timeout: 3000,
-                query: { token: jwt.sign({ id, groups: 1 }, SECRET, { expiresIn: '1m' }) }
+                ...(authenticated ? {
+                    query: { token: jwt.sign({ id, groups: 1 }, SECRET, { expiresIn: '1m' }) }
+                } : {})
             });
             clients.push(client);
             client.messages = [];
@@ -118,6 +130,7 @@ describe('DAQ history over real Socket.IO sessions', () => {
         }
         a = await session('operator-a');
         b = await session('operator-b');
+        return session;
     }
 
     function barrier(client) {
@@ -139,6 +152,28 @@ describe('DAQ history over real Socket.IO sessions', () => {
         a.emit('daq-query', query({ from: 1000, to: 1000 + SIX_HOURS * 744 + 1, chunked: true }));
         assert.match((await overLimitRange).error, /maximum range is 186 days/);
 
+        await barrier(a);
+        assert.equal(calls.length, 0);
+    });
+
+    it('rejects a guest query whose large timestamps cannot advance by one chunk', async () => {
+        const createSession = await start(() => []);
+        const guest = await createSession('guest', false);
+        const response = waitForEvent(guest, 'daq-error');
+        const from = 2 ** 78;
+        guest.emit('daq-query', query({ from, to: from + 2 ** 26, chunked: true }));
+
+        assert.match((await response).error, /cannot be safely chunked/);
+        await barrier(guest);
+        assert.equal(calls.length, 0);
+    });
+
+    it('rejects Socket.IO DAQ queries with more than 100 tag IDs', async () => {
+        await start(() => []);
+        const response = waitForEvent(a, 'daq-error');
+        a.emit('daq-query', query({ sids: Array.from({ length: 101 }, (_, index) => `tag-${index}`) }));
+
+        assert.match((await response).error, /maximum 100 tags/);
         await barrier(a);
         assert.equal(calls.length, 0);
     });
@@ -173,6 +208,36 @@ describe('DAQ history over real Socket.IO sessions', () => {
             }
         });
     }
+
+    it('reads a single result one tag and one 7-day chunk at a time, without boundary duplicates', async () => {
+        await start(async (sid, from, to) => [{ sid, from, to }]);
+        const end = 1000 + SEVEN_DAYS + 100;
+        const complete = waitForEvent(a, 'daq-result');
+        a.emit('daq-query', query({ sids: ['tag-b', 'tag-a'], to: end }));
+        await complete;
+
+        assert.deepEqual(a.messages[0].payload, {
+            gid: 'shared-chart', result: [
+                [{ sid: 'tag-b', from: 1000, to: 1000 + SEVEN_DAYS }, { sid: 'tag-b', from: 1001 + SEVEN_DAYS, to: end }],
+                [{ sid: 'tag-a', from: 1000, to: 1000 + SEVEN_DAYS }, { sid: 'tag-a', from: 1001 + SEVEN_DAYS, to: end }]
+            ], chunk: { index: 1, of: 1 }
+        });
+        await barrier(a);
+        assert.equal(a.messages.length, 1);
+        assert.deepEqual(calls.map(([sid]) => sid), ['tag-b', 'tag-b', 'tag-a', 'tag-a']);
+    });
+
+    it('refuses a single result that exceeds the maximum number of values', async () => {
+        await start(async (sid, from, to) => [{ dt: from }, { dt: to }], { daqMaxPoints: 3 });
+        const response = waitForEvent(a, 'daq-error');
+        a.emit('daq-query', query({ to: 1000 + SEVEN_DAYS * 3 }));
+
+        assert.match((await response).error, /maximum of 3 values/);
+        await barrier(a);
+        assert.equal(a.messages.length, 1);
+        // stops reading as soon as the limit is exceeded
+        assert.equal(calls.length, 2);
+    });
 
     it('isolates concurrent requests with identical chart IDs completed in reverse order', async () => {
         const pending = new Map();
