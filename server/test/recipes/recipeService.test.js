@@ -72,6 +72,8 @@ describe('recipe-service', () => {
                 expect(recipeService.coerceValue('4294967295', 'UInt32')).to.equal(4294967295);
                 expect(recipeService.coerceValue('70000', 'UDINT')).to.equal(70000);
                 expect(recipeService.coerceValue('-5', 'Int64LE')).to.equal(-5);
+                expect(recipeService.coerceValue('-5', 'Int32MBE')).to.equal(-5);
+                expect(recipeService.coerceValue('5', 'UInt32MBE')).to.equal(5);
                 expect(recipeService.coerceValue('1200', 'Gauge32')).to.equal(1200);
                 expect(recipeService.coerceValue('abc', 'UInt16')).to.equal('abc');
             });
@@ -102,6 +104,7 @@ describe('recipe-service', () => {
             it('should handle Modbus float types', () => {
                 expect(recipeService.coerceValue('2.5', 'Float32')).to.equal(2.5);
                 expect(recipeService.coerceValue('1.25', 'Float64MLE')).to.equal(1.25);
+                expect(recipeService.coerceValue('2.5', 'Float32MBE')).to.equal(2.5);
             });
 
             it('should return original value if not a valid float', () => {

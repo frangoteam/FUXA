@@ -17,6 +17,10 @@ describe('Modbus datatypes', () => {
         return Buffer.from([buffer[2], buffer[3], buffer[0], buffer[1]]);
     }
 
+    function words32MBE(buffer) {
+        return Buffer.from([buffer[1], buffer[0], buffer[3], buffer[2]]);
+    }
+
     describe('Bool', () => {
         it('reads packed bits from the selected byte offset', () => {
             const buffer = Buffer.from([0b00000001, 0b10000000]);
@@ -86,6 +90,15 @@ describe('Modbus datatypes', () => {
             expect(Datatypes.Int32MLE.formatter(intValue)).to.deep.equal(words32MLE(intBE));
             expect(Datatypes.Float32MLE.formatter(floatValue)).to.deep.equal(words32MLE(floatBE));
         });
+
+        it('parses and formats MBE byte-swapped integers and floats', () => {
+            expect(Datatypes.Int32MBE.parser(words32MBE(intBE))).to.equal(intValue);
+            expect(Datatypes.UInt32MBE.parser(words32MBE(intBE))).to.equal(intValue);
+            expect(Datatypes.Float32MBE.parser(words32MBE(floatBE))).to.equal(floatValue);
+            expect(Datatypes.Int32MBE.formatter(intValue)).to.deep.equal(words32MBE(intBE));
+            expect(Datatypes.UInt32MBE.formatter(intValue)).to.deep.equal(words32MBE(intBE));
+            expect(Datatypes.Float32MBE.formatter(floatValue)).to.deep.equal(words32MBE(floatBE));
+        });
     });
 
     describe('64-bit values', () => {
@@ -124,7 +137,7 @@ describe('Modbus datatypes', () => {
     });
 
     describe('rounding', () => {
-        const integers = ['Int16', 'UInt16', 'Int32', 'UInt32', 'Int64', 'Int16LE', 'UInt16LE', 'Int32LE', 'UInt32LE', 'Int64LE', 'Int32MLE', 'UInt32MLE'];
+        const integers = ['Int16', 'UInt16', 'Int32', 'UInt32', 'Int64', 'Int16LE', 'UInt16LE', 'Int32LE', 'UInt32LE', 'Int64LE', 'Int32MLE', 'UInt32MLE', 'Int32MBE', 'UInt32MBE'];
 
         integers.forEach((type) => {
             it(`rounds ${type} to the nearest integer`, () => {
@@ -149,7 +162,7 @@ describe('Modbus datatypes', () => {
         });
 
         it('keeps the decimals of floats', () => {
-            ['Float32', 'Float64', 'Float64MLE', 'Float32LE', 'Float64LE', 'Float32MLE'].forEach((type) => {
+            ['Float32', 'Float64', 'Float64MLE', 'Float32LE', 'Float64LE', 'Float32MLE', 'Float32MBE'].forEach((type) => {
                 expect(Datatypes[type].parser(Datatypes[type].formatter(819.75))).to.equal(819.75);
             });
         });
