@@ -289,7 +289,7 @@ function ADSclient(_data, _logger, _events, _runtime) {
     this.setValue = async (tagId, value) => {
         if (client && client.connection.connected && data.tags[tagId]) {
             try {
-                var valueToSend = await deviceUtils.tagRawCalculator(_toValue(data.tags[tagId].type, value), data.tags[tagId]);
+                var valueToSend = await deviceUtils.tagRawCalculator(_toValue(data.tags[tagId].type, value), data.tags[tagId], runtime);
                 logger.info(`Writing ${valueToSend} to: '${data.tags[tagId].address}'`)
                 await client.writeValue(data.tags[tagId].address, valueToSend);
                 return true;
@@ -400,7 +400,7 @@ function ADSclient(_data, _logger, _events, _runtime) {
         for (var id in data.tags) {
         		// logger.warn(`Tag ${id} has raw value ${data.tags[id].rawValue}`);
             if (!utils.isNullOrUndefined(data.tags[id].rawValue)) {
-              data.tags[id].value = await deviceUtils.tagValueCompose(data.tags[id].rawValue, data.tags[id]);
+              data.tags[id].value = await deviceUtils.tagValueCompose(data.tags[id].rawValue, varsValue[id] ? varsValue[id].value : null, data.tags[id], runtime);
               if (this.addDaq && deviceUtils.tagDaqToSave(data.tags[id], timestamp)) {
                   result[id] = data.tags[id];
               }
