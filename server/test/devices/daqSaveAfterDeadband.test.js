@@ -2,6 +2,7 @@
 
 const assert = require('assert').strict;
 const EventEmitter = require('events');
+const http = require('http');
 const Module = require('module');
 const sinon = require('sinon');
 
@@ -130,6 +131,121 @@ describe('DAQ "save if changed" is decided after deadband', () => {
             await read(220);
             assert.equal(daq.callCount, 2);
             assert.equal(Object.values(daq.lastCall.args[0])[0].value, 22);
+        });
+    });
+    describe('bacnet driver', () => {
+        let sandbox;
+        let client;
+        let device;
+        let daqToSave;
+
+        beforeEach(async () => {
+            sandbox = sinon.createSandbox();
+            client = new EventEmitter();
+            client.close = sandbox.spy();
+            client.readPropertyMultiple = sandbox.stub();
+            client.whoIs = () => client.emit('iAm', {
+                payload: { deviceId: 123 }, header: { sender: { address: '127.0.0.2' } }
+            });
+            function ControlledBacnet() { return client; }
+            ControlledBacnet.enum = {
+                ApplicationTag: { NULL: 0, REAL: 4, ENUMERATED: 9, ERROR: 21 },
+                ObjectType: { ANALOG_INPUT: 0, ANALOG_OUTPUT: 1, ANALOG_VALUE: 2,
+                    BINARY_INPUT: 3, BINARY_OUTPUT: 4, BINARY_VALUE: 5 },
+                PropertyIdentifier: { PRESENT_VALUE: 85 }
+            };
+            const filename = require.resolve('../../runtime/devices/bacnet');
+            delete require.cache[filename];
+            const originalLoad = Module._load;
+            sandbox.stub(Module, '_load').callsFake(function (request, parent) {
+                if (request === 'node-bacnet' && parent.filename === filename) return ControlledBacnet;
+                return originalLoad.apply(this, arguments);
+            });
+            sandbox.stub(require('../../runtime/utils'), 'getNetworkInterfaces').returns(['127.0.0.1']);
+            sandbox.stub(console, 'log');
+            sandbox.stub(console, 'error');
+            daqToSave = sandbox.spy(deviceUtils, 'tagDaqToSave');
+            const logger = { info: sandbox.spy(), warn: sandbox.spy(), error: sandbox.spy() };
+            const config = { id: 'bacnet-daq', name: 'BACnet DAQ', property: { address: '127.0.0.1' }, tags: {
+                analog: {
+                    id: 'analog', name: 'Analog', address: '2-7', memaddress: '123',
+                    daq: { enabled: true, changed: true, lastDaqSaved: 1 }, deadband: { value: 1 }
+                }
+            } };
+            device = require(filename).create(config, logger, new EventEmitter());
+            device.load(config);
+            device.bindAddDaq(sandbox.spy());
+            await device.connect();
+        });
+
+        afterEach(async () => {
+            try { await device.disconnect(); } finally {
+                sandbox.restore();
+                delete require.cache[require.resolve('../../runtime/devices/bacnet')];
+            }
+        });
+
+        async function read(rawValue) {
+            client.readPropertyMultiple.callsFake((address, request, callback) => callback(null, {
+                values: [{ objectId: { type: 2, instance: 7 }, values: [{ id: 85, value: [{ type: 4, value: rawValue }] }] }]
+            }));
+            await device.polling();
+        }
+
+        it('does not save noise below the deadband', async () => {
+            await read(20);
+            assert.equal(daqToSave.lastCall.returnValue, true);
+            await read(20.1);
+            assert.equal(daqToSave.lastCall.returnValue, false);
+            assert.equal(device.getValue('analog').value, 20);
+            await read(22);
+            assert.equal(daqToSave.lastCall.returnValue, true);
+            assert.equal(device.getValue('analog').value, 22);
+        });
+    });
+
+    describe('httprequest driver', () => {
+        it('does not save noise below the deadband', async () => {
+            const driver = require('../../runtime/devices/httprequest');
+            let body = { temperature: 20 };
+            const server = http.createServer((req, res) => {
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify(body));
+            });
+            await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+            const config = {
+                id: 'http-daq', name: 'Http DAQ', polling: 1000,
+                property: { address: `http://127.0.0.1:${server.address().port}/values` },
+                tags: {
+                    tag0: {
+                        id: 'tag0', name: 'Tag 0', address: 'temperature', type: 'number',
+                        daq: { enabled: true, changed: true, lastDaqSaved: 1 }, deadband: { value: 1 }
+                    }
+                }
+            };
+            const daq = sinon.spy();
+            const client = driver.create(config, { info() {}, warn() {}, error() {} }, new EventEmitter());
+            try {
+                client.bindAddDaq(daq);
+                client.load(config);
+                await client.connect();
+                await client.polling();
+                assert.equal(daq.callCount, 1);
+                for (const temperature of [20.1, 19.9, 20.2]) {
+                    body = { temperature };
+                    await client.polling();
+                }
+                assert.equal(daq.callCount, 1);
+                assert.equal(client.getValue('tag0').value, 20);
+                body = { temperature: 22 };
+                await client.polling();
+                assert.equal(daq.callCount, 2);
+                assert.equal(client.getValue('tag0').value, 22);
+            } finally {
+                await client.disconnect();
+                server.closeAllConnections();
+                await new Promise(resolve => server.close(resolve));
+            }
         });
     });
 });
