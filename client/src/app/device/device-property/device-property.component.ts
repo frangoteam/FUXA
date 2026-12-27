@@ -8,6 +8,7 @@ import { EndPointSettings, HmiService } from '../../_services/hmi.service';
 import { AppService } from '../../_services/app.service';
 import { ProjectService } from '../../_services/project.service';
 import { DeviceType, DeviceSecurity, MessageSecurityMode, SecurityPolicy, ModbusOptionType, ModbusReuseModeType, RedisReadModeType, RedisOptions, SnmpOptions, SnmpVersion, SnmpTransport, SnmpSecurityLevel, SnmpAuthProtocol, SnmpPrivProtocol, EthernetIPModule, ETHERNETIPMODULE_PREFIX } from './../../_models/device';
+import { parseModbusAddressMap, ModbusAddressEntry } from '../../_helpers/modbus-address-map';
 import { Utils } from '../../_helpers/utils';
 import { DeviceEnipmoduleComponent } from '../device-enipmodule/device-enipmodule.component';
 import { ConfirmDialogComponent } from '../../gui-helpers/confirm-dialog/confirm-dialog.component';
@@ -70,6 +71,38 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	isFuxaServer = false;
 	isToRemove = false;
 	propertyError = '';
+    modbusAddressMapError = '';
+    private addressMapChanged = false;
+    private addressMapDraft: ModbusAddressEntry[];
+
+    async importModbusAddressMap(event: Event): Promise<void> {
+        const input = event.target as HTMLInputElement;
+        const file = input.files?.[0];
+        if (!file) { return; }
+        try {
+            const format = file.name.toLowerCase().split('.').pop();
+            if ((format !== 'csv' && format !== 'json') || file.size > 262144) {
+                throw new Error('Choose a CSV or JSON file up to 256 KiB');
+            }
+            this.addressMapDraft = parseModbusAddressMap(await file.text(), format);
+            this.addressMapChanged = true;
+            this.modbusAddressMapError = '';
+        } catch (error) {
+            this.modbusAddressMapError = error instanceof Error ? error.message : 'Import failed';
+        } finally {
+            input.value = '';
+        }
+    }
+
+    get modbusAddressMapCount(): number {
+        return (this.addressMapChanged ? this.addressMapDraft : this.data.device?.property?.addressMap)?.length || 0;
+    }
+
+    clearModbusAddressMap(): void {
+        this.addressMapDraft = [];
+        this.addressMapChanged = true;
+        this.modbusAddressMapError = '';
+    }
 	propertyExpanded: boolean;
 	propertyLoading: boolean;
 	securityMode: any = [];
@@ -348,6 +381,10 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 	}
 
 	onOkClick(): void {
+        if (this.addressMapChanged && (this.data.device.type === DeviceType.ModbusTCP ||
+            this.data.device.type === DeviceType.ModbusRTU)) {
+            this.data.device.property.addressMap = this.addressMapDraft;
+        }
 		this.data.security = this.getSecurity();
 		if (this.data.device.type === DeviceType.REDIS) {
 			this.data.device.property.options = this.redisOptions;

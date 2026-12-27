@@ -1,4 +1,8 @@
 {
+    "device.modbus-address-map": "Modbus-Adresszuordnung (CSV oder JSON)",
+    "device.modbus-address-map-clear": "Adresszuordnung löschen",
+    "device.modbus-address-symbol": "Adresssymbol",
+    "device.modbus-address-manual": "Manuelle Adressierung",
     "with param": "sample {{value}}",
     "app.home": "Startbild",
     "app.lab": "Labor",
