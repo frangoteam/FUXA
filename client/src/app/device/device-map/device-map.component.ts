@@ -35,8 +35,13 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
     tableWidth = 1200;
 
     @ViewChild(MatTable, { static: false }) table: MatTable<any>;
-    @ViewChild(MatSort, { static: false }) sort: MatSort;
-    @ViewChild(MatPaginator, { static: false }) paginator: MatPaginator;
+    // the list is created on demand (*ngIf), so sort and paginator have to be connected each time it is shown
+    @ViewChild(MatSort, { static: false }) set sort(sort: MatSort) {
+        this.dataSource.sort = sort ?? null;
+    }
+    @ViewChild(MatPaginator, { static: false }) set paginator(paginator: MatPaginator) {
+        this.dataSource.paginator = paginator ?? null;
+    }
 
     flowBorder = 5;
     flowWidth = 160;
@@ -92,9 +97,6 @@ export class DeviceMapComponent implements OnInit, OnDestroy, AfterViewInit {
             this.flowHeight = 0;
             this.lineFlowHeight = 0;
         }
-
-        this.dataSource.paginator = this.paginator;
-        this.dataSource.sort = this.sort;
     }
 
     ngOnDestroy() {
