@@ -157,3 +157,41 @@ Diagnostics and faults (no authentication):
 To check how the device status behaves when the endpoint is not reachable, stop the simulator or set a port where nothing listens.
 
 This is a local test fixture, not a production API. It binds to localhost by default; use `--host 0.0.0.0` only when FUXA runs in another machine or container, and restrict access to the test network.
+
+## S7 simulator
+
+`s7-simulator.js` is a local Siemens S7 PLC (Snap7 server) for testing the SiemensS7 driver: polling, writes and reconnection. It only serves memory areas; it does not run STEP7/TIA programs and does not simulate optimized DBs or access protection. It uses the `node-snap7` plugin, so install that plugin from FUXA first.
+
+The default driver always connects to port 102. On Linux, ports below 1024 are reserved to root; this command allows them from 102 up for all users until the next reboot:
+
+```sh
+sudo sysctl net.ipv4.ip_unprivileged_port_start=102
+```
+
+From this directory, start it with:
+
+```sh
+node s7-simulator.js
+```
+
+It listens on `127.0.0.1:102`. Options: `--host`, `--port`, `--tick <ms>` for the DB1 update interval (default `1000`), and `--verbose` to log connections and every read and write.
+
+In FUXA, create a SiemensS7 device with address `127.0.0.1`, rack `0` and slot `1`, then add these tags:
+
+| Address | Type | Expected |
+|---|---|---|
+| `DB1.DBX0.0` | Bool | toggles at every tick |
+| `DB1.DBB1` | Byte | counter 0 to 255 |
+| `DB1.DBW2` | Int | ramp from -500 to 499 |
+| `DB1.DBW4` | Word | counter |
+| `DB1.DBD6` | DInt | negative counter |
+| `DB1.DBD10` | Real | sine between 30 and 70 |
+| `DB2.DBX0.0` | Bool | writable, initially 0 |
+| `DB2.DBW2` | Int | writable, initially 100 |
+| `DB2.DBD4` | Real | writable, initially 22.5 |
+
+The simulator rewrites DB1 at every tick, so values written there are lost. DB2 and the M, I and Q areas (e.g. `MW10`, `M0.3`, `IW2`, `Q0.1`) keep the written values until the simulator stops. Each area is 256 bytes.
+
+To test the alternate `nodes7` driver without using port 102, start the simulator with `--port 1102` and set `"driver": "nodes7"` and `"port": 1102` in the device `property`. That driver supports DB tags only.
+
+This is a local test fixture. It binds to localhost by default; use `--host 0.0.0.0` only when FUXA runs in another machine or container, and restrict access to the test network.
