@@ -697,6 +697,15 @@ function OpcUAclient(_data, _logger, _events, _runtime) {
         var result = {};
         for (var id in data.tags) {
             data.tags[id].value = await deviceUtils.tagValueCompose(data.tags[id].rawValue, varsValue[id] ? varsValue[id].value : null, data.tags[id], runtime);
+            // Respect the tag deadband/format: OPC UA subscription callbacks set
+            // changed=true unconditionally, so a noisy signal flattened by
+            // tagValueCompose still looks "changed" and floods the DAQ store.
+            // Align with polling drivers: only a composed value change is a real change.
+            if (data.tags[id].changed && varsValue[id] && !utils.isNullOrUndefined(varsValue[id].value)) {
+                if (Object.is(varsValue[id].value, data.tags[id].value)) {
+                    data.tags[id].changed = false;
+                }
+            }
             if (this.addDaq && !utils.isNullOrUndefined(data.tags[id].value) && deviceUtils.tagDaqToSave(data.tags[id], timestamp)) {
                 result[id] = data.tags[id];
             }
