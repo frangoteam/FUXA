@@ -14,7 +14,7 @@ import { HmiService, ScriptOpenCard, ScriptSetView } from '../_services/hmi.serv
 import { ProjectService } from '../_services/project.service';
 import { AuthService } from '../_services/auth.service';
 import { GaugesManager } from '../gauges/gauges.component';
-import { Hmi, View, ViewType, NaviModeType, NotificationModeType, ZoomModeType, HeaderSettings, LinkType, HeaderItem, Variable, GaugeStatus, GaugeSettings, GaugeEventType, LoginOverlayColorType, GaugeEvent } from '../_models/hmi';
+import { Hmi, View, ViewType, LayoutSettings, NaviModeType, NotificationModeType, ZoomModeType, HeaderSettings, LinkType, HeaderItem, Variable, GaugeStatus, GaugeSettings, GaugeEventType, LoginOverlayColorType, GaugeEvent } from '../_models/hmi';
 import { LoginComponent } from '../login/login.component';
 import { AlarmViewComponent } from '../alarms/alarm-view/alarm-view.component';
 import { Utils } from '../_helpers/utils';
@@ -414,6 +414,8 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         let hmi = this.projectService.getHmi();
         if (hmi) {
             this.hmi = hmi;
+            // A new project has no layout yet; merge client defaults so the home page can render
+            this.hmi.layout = <LayoutSettings>Utils.mergeDeep(new LayoutSettings(), this.hmi.layout);
         }
         if (this.hmi && this.hmi.views && this.hmi.views.length > 0) {
             let viewToShow = null;
