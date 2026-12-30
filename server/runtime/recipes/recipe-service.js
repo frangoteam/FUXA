@@ -18,10 +18,10 @@ let nextGen = 0;
 // including the Modbus byte-order variants (LE/MLE) and the SNMP numeric types.
 // 64-bit values are written as JS numbers, same as the drivers do.
 const INT_TAG_TYPES = ['int', 'dint', 'int16', 'int32', 'sbyte', 'uint', 'udint', 'dword', 'uint16', 'uint32', 'int64', 'uint64',
-    'int16le', 'uint16le', 'int32le', 'uint32le', 'int32mle', 'uint32mle', 'int64le',
+    'int16le', 'uint16le', 'int32le', 'uint32le', 'int32mle', 'uint32mle', 'int32mbe', 'uint32mbe', 'int64le',
     'integer', 'counter32', 'gauge32', 'unsigned32', 'timeticks', 'counter64'];
 const FLOAT_TAG_TYPES = ['real', 'float', 'double', 'number', 'float32', 'float64',
-    'float32le', 'float64le', 'float32mle', 'float64mle'];
+    'float32le', 'float64le', 'float32mle', 'float64mle', 'float32mbe'];
 
 /**
  * Initialize the recipe service with runtime dependencies.

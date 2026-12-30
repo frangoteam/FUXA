@@ -27,7 +27,7 @@ function _swap(buffer, swapType, offset = 0) {
 
     if (len >= 8) {
         // 64-bit: swap 2-word pairs (16-bit words)
-        // es: [w0 w1 w2 w3] → [w1 w0 w3 w2]
+        // es: [w0 w1 w2 w3] → [w2 w3 w0 w1]
         for (let i = 0; i < 4; i += 2) {
             const i1 = offset + i;
             const i2 = offset + i + 4;
@@ -66,6 +66,10 @@ const Datatypes = {
         WordLen: 1
     },
     /**
+     * BIG-ENDIAN datatypes
+     * Byte orders: AB, ABCD, ABCDEFGH
+     */
+    /**
      * Int16
      */
     Int16: _gen(2, 'Int16BE', 1),
@@ -90,15 +94,13 @@ const Datatypes = {
      */
     Float64: _gen(8, 'DoubleBE', 4),
     /**
-     * Float64MLE
-    */
-    Float64MLE: _gen(8, 'DoubleBE', 4, 2),
-
-    /**
      * Int64
      */
     Int64: _gen(8, 'BigInt64BE', 4, 0, true),
-
+    /**
+     * LITTLE-ENDIAN datatypes
+     * Byte orders: BA, DCBA, HGFEDCBA
+     */
     /**
      * Int16LE
      */
@@ -127,7 +129,11 @@ const Datatypes = {
      * Int64
      */
     Int64LE: _gen(8, 'BigInt64LE', 4, 0, true),
-
+    /**
+     * LITTLE-ENDIAN BYTE-SWAPPED datatypes
+     * Byte orders: CDAB
+     * Note: aka WORD-SWAPPED datatypes
+     */
     /**
      * Int32MLE
      */
@@ -140,6 +146,28 @@ const Datatypes = {
      * Float32MLE
      */
     Float32MLE: _gen(4, 'FloatBE', 2, 2),
+    /**
+     * Float64MLE
+     * Byte Order: EFGHABCD (double-word-swapped) for backwards compatibility
+    */
+    Float64MLE: _gen(8, 'DoubleBE', 4, 2),
+    /**
+     * BIG-ENDIAN BYTE-SWAPPED datatypes
+     * Byte order: BADC
+     * Note: byte swapping achieved by reversing byte order and word-swapping
+     */
+    /**
+     * Int32MBE
+     */
+    Int32MBE: _gen(4, 'Int32LE', 2, 2),
+    /**
+     * UInt32MBE
+     */
+    UInt32MBE: _gen(4, 'UInt32LE', 2, 2),
+    /**
+     * Float32MBE
+     */
+    Float32MBE: _gen(4, 'FloatLE', 2, 2),
 
     /**
      * String

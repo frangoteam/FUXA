@@ -405,11 +405,14 @@ export enum ModbusTagType {
     UInt32LE = 'UInt32LE',
     Float32LE = 'Float32LE',
     Float64LE = 'Float64LE',
-    Float64MLE = 'Float64MLE',
     Int64LE = 'Int64LE',
-    Float32MLE = 'Float32MLE',
     Int32MLE = 'Int32MLE',
-    UInt32MLE = 'UInt32MLE'
+    UInt32MLE = 'UInt32MLE',
+    Float32MLE = 'Float32MLE',
+    Float64MLE = 'Float64MLE',
+    Int32MBE = 'Int32MBE',
+    UInt32MBE = 'UInt32MBE',
+    Float32MBE = 'Float32MBE',
     // String = 'String'
 }
 
