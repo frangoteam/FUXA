@@ -5,6 +5,7 @@ import { Utils } from '../../_helpers/utils';
 import { Series, Options, Legend } from './uPlot';
 import { ChartLineZone, ChartState } from '../../_models/chart';
 import { StateTimeline, trimStateData } from './state-timeline';
+import { isolatedPoints } from './isolated-points';
 
 declare const uPlot: any;
 declare const placement: any;
@@ -457,6 +458,18 @@ export class NgxUplotComponent implements OnInit, OnDestroy {
             attribute.points = { show: true, size: attribute.width ?? 5, width: 1, stroke: attribute.stroke, fill: attribute.fill };
             attribute.stroke = null;
             attribute.fill = null;
+        }
+        if (attribute.type !== 'state') {
+            attribute.points = {
+                ...attribute.points,
+                filter: (u, seriesIdx, show) => {
+                    if (show) {
+                        return null;
+                    }
+                    const [i0, i1] = u.series[0].idxs ?? [0, u.data[0].length - 1];
+                    return isolatedPoints(u.data[seriesIdx] as number[], i0, i1, !!u.series[seriesIdx].spanGaps);
+                }
+            };
         }
         this.uplot.addSeries(attribute, index);
         this.uplot.setData(this.data);
