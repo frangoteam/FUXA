@@ -31,6 +31,7 @@
     "test:graph-change-detection": "node --test test/graph-change-detection.test.cjs",
     "test:widget-bindings": "node --test test/widget-shared-tag-bindings.test.cjs",
     "test:script-console": "node --test test/script-test-console.test.cjs",
+    "test:s7-tag-import": "node --test test/s7-tag-import-parser.test.cjs",
     "e2e": "ng e2e"
   },
   "dependencies": {
