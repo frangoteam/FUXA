@@ -83,9 +83,9 @@ module.exports = {
                 for (var x = 0; x < files.length; x++) {
                     const fileName = files[x];
                     const filePath = path.join(wwwSubDir, files[x]).split(path.sep).join(path.posix.sep);
-                    var fileLabel;
+                    let fileLabel;
                     if (resourcesFilter.fonts.some(suffix => fileName.endsWith(suffix))) {
-                        const font = fontkit.openSync(filePath);
+                        const font = fontkit.openSync(path.join(runtime.settings.resourcesFileDir, fileName));
                         fileLabel = font.fullName;
                     }
 
