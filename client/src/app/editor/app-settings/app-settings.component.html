@@ -149,10 +149,15 @@
                     <div class="my-form-field block">
                         <span>{{'dlg.app-settings-daqstore-type' | translate}}</span>
                         <mat-select [(value)]="settings.daqstore.type" style="width: 200px">
-                            <mat-option *ngFor="let type of daqstoreType | enumToArray" [value]="type.key">
+                            <mat-option *ngFor="let type of daqstoreType | enumToArray" [value]="type.key"
+                                [disabled]="!isDaqStoreAvailable(type.key) && settings.daqstore.type !== type.key">
                                 {{ type.value }}
+                                <span *ngIf="!isDaqStoreAvailable(type.key)">({{'dlg.app-settings-daqstore-plugin-required' | translate}})</span>
                             </mat-option>
                         </mat-select>
+                    </div>
+                    <div *ngIf="settings.daqstore.type && !isDaqStoreAvailable(settings.daqstore.type)" class="node-red-info node-red-security-warning">
+                        {{'dlg.app-settings-daqstore-plugin-missing' | translate: { value: getDaqStorePlugin(settings.daqstore.type) } }}
                     </div>
                     <div *ngIf="settings.daqstore.type" class="block">
                         <div [ngSwitch]="settings.daqstore.type">
@@ -216,6 +221,28 @@
                                 <div class="my-form-field block mt15 w100">
                                     <span>{{'dlg.app-settings-daqstore-password' | translate}}</span>
                                     <input [(ngModel)]="settings.daqstore.credentials.password" placeholder="taosdata" class="input-row" type="text">
+                                </div>
+                            </div>
+                            <div *ngSwitchCase="daqstoreType.IoTDB">
+                                <div class="my-form-field block mt15 w100">
+                                    <span>{{'dlg.app-settings-daqstore-iotdb-host' | translate}}</span>
+                                    <input [(ngModel)]="settings.daqstore.host" placeholder="127.0.0.1" class="input-row" type="text">
+                                </div>
+                                <div class="my-form-field block mt15 w100">
+                                    <span>{{'dlg.app-settings-daqstore-iotdb-port' | translate}}</span>
+                                    <input numberOnly [(ngModel)]="settings.daqstore.iotdbPort" placeholder="6667" class="input-row" type="text">
+                                </div>
+                                <div class="my-form-field block mt15 w100">
+                                    <span>{{'dlg.app-settings-daqstore-iotdb-database' | translate}}</span>
+                                    <input [(ngModel)]="settings.daqstore.iotdbDatabase" placeholder="root.fuxa" class="input-row" type="text">
+                                </div>
+                                <div class="my-form-field block mt15 w100">
+                                    <span>{{'dlg.app-settings-daqstore-username' | translate}}</span>
+                                    <input [(ngModel)]="settings.daqstore.credentials.username" placeholder="root" class="input-row" type="text">
+                                </div>
+                                <div class="my-form-field block mt15 w100">
+                                    <span>{{'dlg.app-settings-daqstore-password' | translate}}</span>
+                                    <input autocomplete="off" (keydown)="keyDownStopPropagation($event)" [(ngModel)]="settings.daqstore.credentials.password" placeholder="root" class="input-row" type="password">
                                 </div>
                             </div>
                             <div *ngSwitchCase="daqstoreType.questDB">

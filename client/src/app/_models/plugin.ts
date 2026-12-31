@@ -21,7 +21,8 @@ export enum PluginType {
     OmronEthernetIP = 'OmronEthernetIP',
     MELSEC = 'MELSEC',
     REDIS = 'REDIS',
-    SNMP = 'SNMP'
+    SNMP = 'SNMP',
+    IoTDB = 'IoTDB'
 }
 
 export enum PluginGroupType {

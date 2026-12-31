@@ -299,6 +299,8 @@ function createDefaultPlugins() {
     registry['st-ethernet-ip'] = new Plugin('st-ethernet-ip', './genericethernetip', 'GenericEthernetIP', '2.7.5', PluginGroupType.connectionDevice, true);
     registry['omron-ethernet-ip'] = new Plugin('omron-ethernet-ip', './omron-ethernetip', 'OmronEthernetIP', '0.0.2', PluginGroupType.connectionDevice, true);
     registry['odbc'] = new Plugin('odbc', './odbc', 'ODBC', '2.4.9', PluginGroupType.connectionDatabase, true);
+    // DAQ store client, no device driver module to load
+    registry['@iotdb/client'] = new Plugin('@iotdb/client', '', 'IoTDB', '2.0.11', PluginGroupType.connectionDatabase, true);
     registry['chart.js'] = new Plugin('chart.js', './chartjs', 'Chart', '2.9.4', PluginGroupType.chartReport, true);
     registry['chartjs-node-canvas'] = new Plugin('chartjs-node-canvas', 'chartjs-canvas', 'Chart', '3.2.0', PluginGroupType.chartReport, true);
     registry['onoff'] = new Plugin('onoff', './gpio', 'GPIO', '6.0.3', PluginGroupType.connectionDevice, true);
