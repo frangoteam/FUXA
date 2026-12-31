@@ -120,7 +120,7 @@ function GenericEthernetIPclient(_data, _logger, _events, _runtime) {
                     logger.debug('caught async execption in connect');
                     logger.debug(err.toString());
                     // TODO add error lookup to string
-                    logger.error(`'${device.name}' try to connect error! ${err.message || err}`);
+                    logger.error(`'${device.name}' try to connect error! ${err.message || JSON.stringify(err)}`);
                     if (err.stack) {
                         logger.debug(err.stack);
                     }
@@ -899,13 +899,27 @@ function GenericEthernetIPclient(_data, _logger, _events, _runtime) {
             port = parseInt(temp, 10) || 44818;
         }
 
-        // Multi-hop CIP path specified in address (e.g. "192.168.1.10/3/192.168.170.185")
+        // Multi-hop CIP path specified in address:
+        //  - 5069 Dual-IP bridge:  "10.134.1.25/3/172.20.170.185" (Port 3 -> IP)
+        //  - 1756 Backplane bridge: "10.134.1.25/3/2/172.20.170.185/0" (BP Slot 3 -> Port 2 -> IP -> BP Slot 0)
         if (parts.length > 1) {
             const segments = [];
             for (let i = 1; i < parts.length; i++) {
                 const hop = parts[i];
-                if (net.isIPv4(hop)) {
-                    // CIP Port Segment: Port 2 (Ethernet) + Extended Link Address flag (0x10 | 0x02 = 0x12)
+                const next = parts[i + 1];
+
+                if (/^\d+$/.test(hop) && next && net.isIPv4(next)) {
+                    const cipPort = parseInt(hop, 10);
+                    if (cipPort < 1 || cipPort > 14) {
+                        throw new Error(`Invalid CIP port "${hop}" in address "${raw}"`);
+                    }
+                    // CIP Port Segment: Port (1-14) + Extended Link Address flag (0x10)
+                    const ipBuf = Buffer.from(next, 'ascii');
+                    const pad = ipBuf.length % 2 === 1 ? Buffer.from([0x00]) : Buffer.alloc(0);
+                    segments.push(Buffer.concat([Buffer.from([0x10 | cipPort, ipBuf.length]), ipBuf, pad]));
+                    i++; // consumed next (IPv4)
+                } else if (net.isIPv4(hop)) {
+                    // Bare IPv4 defaults to Port 2 (Ethernet)
                     const ipBuf = Buffer.from(hop, 'ascii');
                     const pad = ipBuf.length % 2 === 1 ? Buffer.from([0x00]) : Buffer.alloc(0);
                     segments.push(Buffer.concat([Buffer.from([0x12, ipBuf.length]), ipBuf, pad]));
