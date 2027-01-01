@@ -228,10 +228,15 @@ export class GaugesManager {
         } else if (ga.type.startsWith(HtmlIframeComponent.TypeTag)) {
             HtmlIframeComponent.detectChange(ga);
         } else if (ga.type.startsWith(HtmlTableComponent.TypeTag)) {
+            HtmlTableComponent.destroyElement(this.mapGauges[ga.id]);
             delete this.mapGauges[ga.id];
+            delete this.mapTable[ga.id];
             let gauge = HtmlTableComponent.detectChange(ga, res, ref);
-            this.setTablePropety(gauge, ga.property);
-            this.mapGauges[ga.id] = gauge;
+            if (gauge) {
+                this.setTablePropety(gauge, ga.property);
+                this.mapGauges[ga.id] = gauge;
+                this.mapTable[ga.id] = gauge;
+            }
         } else if (ga.type.startsWith(HtmlSchedulerComponent.TypeTag)) {
             delete this.mapGauges[ga.id];
             let gauge = HtmlSchedulerComponent.detectChange(ga, res, ref);
@@ -919,6 +924,11 @@ export class GaugesManager {
             this.mapGauges[ga.id] = gauge;
             return gauge;
         } else if (ga.type.startsWith(HtmlTableComponent.TypeTag)) {
+            if (!isview) {
+                HtmlTableComponent.destroyElement(this.mapGauges[ga.id]);
+                delete this.mapGauges[ga.id];
+                delete this.mapTable[ga.id];
+            }
             let gauge = HtmlTableComponent.initElement(ga, res, ref, isview);
             if (gauge) {
                 this.setTablePropety(gauge, ga.property, targetSignalsId);

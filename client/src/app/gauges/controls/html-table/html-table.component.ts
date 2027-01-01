@@ -1,4 +1,4 @@
-import { Injectable, ViewContainerRef, ComponentFactoryResolver } from '@angular/core';
+import { Injectable, ViewContainerRef, ComponentFactoryResolver, ComponentRef } from '@angular/core';
 
 import { GaugeSettings, Variable, GaugeStatus, TableType, TableOptions, TableCellType, GaugeTableProperty } from '../../../_models/hmi';
 import { Utils } from '../../../_helpers/utils';
@@ -12,6 +12,7 @@ export class HtmlTableComponent {
     static TypeTag = 'svg-ext-own_ctrl-table';
     static LabelTag = 'HtmlTable';
     static prefixD = 'D-OXC_';
+    private static componentRefs = new WeakMap<object, ComponentRef<DataTableComponent>>();
 
     static getSignals(pro: ITableProperty): string[] {
         if (pro.type === TableType.data && pro.options?.rows) {
@@ -48,12 +49,29 @@ export class HtmlTableComponent {
         }
     }
 
+    static destroyElement(gauge?: DataTableComponent) {
+        const componentRef: ComponentRef<DataTableComponent> = gauge?.['myComRef'];
+        if (componentRef) {
+            delete gauge['myComRef'];
+            try {
+                componentRef.destroy();
+            } catch (err) {
+                console.error(err);
+            }
+        }
+    }
+
     static initElement(gab: GaugeSettings, resolver: ComponentFactoryResolver, viewContainerRef: ViewContainerRef, isview: boolean): DataTableComponent {
         let ele = document.getElementById(gab.id);
         if (ele) {
             ele?.setAttribute('data-name', gab.name);
             let htmlTable = Utils.searchTreeStartWith(ele, this.prefixD);
             if (htmlTable) {
+                const existingRef = this.componentRefs.get(htmlTable);
+                if (existingRef) {
+                    this.componentRefs.delete(htmlTable);
+                    this.destroyElement(existingRef.instance);
+                }
                 let factory = resolver.resolveComponentFactory(DataTableComponent);
                 const componentRef = viewContainerRef.createComponent(factory);
                 // if (gab.property) {
@@ -98,6 +116,7 @@ export class HtmlTableComponent {
 
                 componentRef.instance['myComRef'] = componentRef;
                 componentRef.instance['name'] = gab.name;
+                this.componentRefs.set(htmlTable, componentRef);
                 return componentRef.instance;
             }
         }
