@@ -37,7 +37,7 @@
     "mqtt": "4.3.7",
     "net-snmp": "3.29.2",
     "node-schedule": "2.1.1",
-    "nodemailer": "^8.0.8",
+    "nodemailer": "^10.6.11",
     "nodes7": "^0.3.18",
     "nopt": "5.0.0",
     "pdfmake": "0.2.5",
@@ -51,13 +51,17 @@
     "yamljs": "^0.3.0"
   },
   "overrides": {
+    "@node-red/registry": {
+      "tar": "^7.5.22"
+    },
     "body-parser": "$body-parser",
-    "brace-expansion": "2.0.3",
+    "brace-expansion": "^2.1.8",
     "express": "$express",
-    "ip-address": "10.1.1",
+    "ip-address": "^10.7.8",
+    "node-gyp": "^13.2.0",
     "picomatch": "4.0.4",
-    "qs": "6.15.2",
-    "tar": "^7.5.15"
+    "qs": "^6.17.2",
+    "tar": "^8.2.4"
   },
   "devDependencies": {
     "@mapbox/node-pre-gyp": "^1.0.0",
