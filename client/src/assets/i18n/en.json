@@ -1241,6 +1241,7 @@
     "device.tag-property-max": "Max",
     "device.tag-property-divisor": "Divisor",
     "device.tag-property-address-offset": "Address offset (1-65536)",
+    "device.tag-property-writeOnly": "Write only (not polled)",
     "device.tag-property-obj-name": "Name",
     "device.tag-property-path": "Path",
     "device.tag-property-unit": "Unit",

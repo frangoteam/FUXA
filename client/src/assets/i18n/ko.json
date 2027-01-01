@@ -1209,6 +1209,7 @@
     "device.tag-property-max": "최댓값",
     "device.tag-property-divisor": "Divisor",
     "device.tag-property-address-offset": "주소 오프셋 (1-65536)",
+    "device.tag-property-writeOnly": "쓰기 전용(폴링 안 함)",
     "device.tag-property-obj-name": "이름",
     "device.tag-property-path": "위치",
     "device.tag-property-unit": "단위",

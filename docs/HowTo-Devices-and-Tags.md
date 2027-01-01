@@ -12,6 +12,9 @@ To add OPCUA Tags the device have to be connected.
 To add a **Modbus** connection you have to install the driver in **Plugins**
 ![](images/fuxa-modbus.gif)
 
+Coils and holding registers that only accept commands (for example the start/stop coils of a pump) can be set as **Write only** in the tag property: FUXA writes them but never reads them, so the tag has no value to show.
+By default the tags are read in blocks, including the addresses between them. If a write-only address is between two polled tags, enable **Fragmented** in the device property to read only the configured addresses.
+
 Add a **MQTT** connection and a topic subscription
 ![](images/fuxa-mqtt.gif)
 

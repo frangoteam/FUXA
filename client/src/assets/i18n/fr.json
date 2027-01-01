@@ -1215,6 +1215,7 @@
     "device.tag-property-max": "Max",
     "device.tag-property-divisor": "Diviseur",
     "device.tag-property-address-offset": "Offset d'adresse (1-65536)",
+    "device.tag-property-writeOnly": "Écriture seule (non interrogé)",
     "device.tag-property-obj-name": "Nom",
     "device.tag-property-path": "Chemin",
     "device.tag-property-unit": "Unité",

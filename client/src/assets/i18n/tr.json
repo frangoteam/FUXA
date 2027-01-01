@@ -1209,6 +1209,7 @@
     "device.tag-property-max": "Max",
     "device.tag-property-divisor": "Bölen",
     "device.tag-property-address-offset": "Adres ofseti (1-65536)",
+    "device.tag-property-writeOnly": "Yalnızca yazma (sorgulanmaz)",
     "device.tag-property-obj-name": "İsim",
     "device.tag-property-path": "Yol",
     "device.tag-property-unit": "Birim",

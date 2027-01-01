@@ -1209,6 +1209,7 @@
     "device.tag-property-max": "Макс",
     "device.tag-property-divisor": "Дільник",
     "device.tag-property-address-offset": "Адрес зміщення (1-65536)",
+    "device.tag-property-writeOnly": "Лише запис (без опитування)",
     "device.tag-property-obj-name": "Ім'я",
     "device.tag-property-path": "шлях",
     "device.tag-property-unit": "одиниця",

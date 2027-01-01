@@ -177,8 +177,9 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
                     if (this.addDaq && !utils.isEmptyObject(varsValueChanged)) {
                         this.addDaq(varsValueChanged, data.name, data.id);
                     }
-                } else {
-                    // console.error('then error');
+                } else if (client.isOpen && utils.isEmptyObject(memory) && !utils.isEmptyObject(data.tags)) {
+                    // nothing to read (write-only device): keep the connection status alive
+                    lastTimestampValue = new Date().getTime();
                 }
                 if (lastStatus !== 'connect-ok') {
                     _emitStatus('connect-ok');
@@ -214,6 +215,12 @@ function MODBUSclient(_data, _logger, _events, _runtime) {
         for (var id in data.tags) {
             try {
                 var offset = parseInt(data.tags[id].address) - 1;   // because settings address from 1 to 65536 but communication start from 0
+                if (data.tags[id].options?.writeOnly) {
+                    // not polled: keep it out of the memory to read
+                    memItemsMap[id] = new MemoryItem(data.tags[id].type, offset);
+                    memItemsMap[id].format = data.tags[id].format;
+                    continue;
+                }
                 var token = Math.trunc(offset / TOKEN_LIMIT);
                 var memaddr = formatAddress(data.tags[id].memaddress, token);
                 if (!memory[memaddr]) {
