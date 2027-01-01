@@ -8,6 +8,7 @@
 var STEthernetIp;
 const utils = require('../../utils');
 const deviceUtils = require('../device-utils');
+const net = require('net');
 
 const EnipTagType = {//EnipTagDataSourceType
     symbolic: 0,
@@ -119,7 +120,7 @@ function GenericEthernetIPclient(_data, _logger, _events, _runtime) {
                     logger.debug('caught async execption in connect');
                     logger.debug(err.toString());
                     // TODO add error lookup to string
-                    logger.error(`'${device.name}' try to connect error! ${err.message || err}`);
+                    logger.error(`'${device.name}' try to connect error! ${err.message || JSON.stringify(err)}`);
                     if (err.stack) {
                         logger.debug(err.stack);
                     }
@@ -886,18 +887,75 @@ function GenericEthernetIPclient(_data, _logger, _events, _runtime) {
     }
 
     //create a message connection to the ethernet/ip device
-    var _createConnection = async function () {
-        var addr = device.property.address;
-        if (device.property.address.indexOf(':') !== -1) {
-            var addr = device.property.address.substring(0, device.property.address.indexOf(':'));
-           // var temp = device.property.address.substring(device.property.address.indexOf(':') + 1);
-            //port = parseInt(temp);
+    var _parseAddressAndPath = function () {
+        const raw = (device.property.address || '').trim();
+        const parts = raw.split('/').map(p => p.trim()).filter(Boolean);
+        let addr = parts[0] || '';
+        let port = 44818;
+
+        if (addr.indexOf(':') !== -1) {
+            const temp = addr.substring(addr.indexOf(':') + 1);
+            addr = addr.substring(0, addr.indexOf(':'));
+            port = parseInt(temp, 10) || 44818;
         }
+
+        // Multi-hop CIP path specified in address:
+        //  - 5069 Dual-IP bridge:  "10.134.1.25/3/172.20.170.185" (Port 3 -> IP)
+        //  - 1756 Backplane bridge: "10.134.1.25/3/2/172.20.170.185/0" (BP Slot 3 -> Port 2 -> IP -> BP Slot 0)
+        if (parts.length > 1) {
+            const segments = [];
+            for (let i = 1; i < parts.length; i++) {
+                const hop = parts[i];
+                const next = parts[i + 1];
+
+                if (/^\d+$/.test(hop) && next && net.isIPv4(next)) {
+                    const cipPort = parseInt(hop, 10);
+                    if (cipPort < 1 || cipPort > 14) {
+                        throw new Error(`Invalid CIP port "${hop}" in address "${raw}"`);
+                    }
+                    // CIP Port Segment: Port (1-14) + Extended Link Address flag (0x10)
+                    const ipBuf = Buffer.from(next, 'ascii');
+                    const pad = ipBuf.length % 2 === 1 ? Buffer.from([0x00]) : Buffer.alloc(0);
+                    segments.push(Buffer.concat([Buffer.from([0x10 | cipPort, ipBuf.length]), ipBuf, pad]));
+                    i++; // consumed next (IPv4)
+                } else if (net.isIPv4(hop)) {
+                    // Bare IPv4 defaults to Port 2 (Ethernet)
+                    const ipBuf = Buffer.from(hop, 'ascii');
+                    const pad = ipBuf.length % 2 === 1 ? Buffer.from([0x00]) : Buffer.alloc(0);
+                    segments.push(Buffer.concat([Buffer.from([0x12, ipBuf.length]), ipBuf, pad]));
+                } else if (/^\d+$/.test(hop)) {
+                    const slot = parseInt(hop, 10);
+                    if (slot < 0 || slot > 255) {
+                        throw new Error(`Invalid CIP slot "${hop}" in address "${raw}"`);
+                    }
+                    // CIP Port Segment: Port 1 (Backplane) -> Slot number
+                    segments.push(Buffer.from([0x01, slot]));
+                } else {
+                    throw new Error(`Invalid CIP path segment "${hop}" in address "${raw}"`);
+                }
+            }
+            return { addr, port, path: Buffer.concat(segments) };
+        }
+
+        // Single-IP fallback: preserve existing rack/slot routing toggle behavior
+        if (device.property.options) {
+            const path = Buffer.alloc(2);
+            path.writeUInt8(Number(device.property.rack || 0), 0);
+            path.writeUInt8(Number(device.property.slot || 0), 1);
+            return { addr, port, path };
+        }
+
+        return { addr, port, path: Buffer.from([]) };
+    }
+
+    //create a message connection to the ethernet/ip device
+    var _createConnection = async function () {
+        const { addr, path } = _parseAddressAndPath();
         const aconn = new STEthernetIp.Controller();
         // track various socket events for debugging purposes
-        aconn.on('error', (error)=> {
+        aconn.on('error', (error) => {
             logger.debug(`${device.name} Controller enip socket error ${error}`);
-            //aconn.established_conn = false;            
+            //aconn.established_conn = false;
         });
         aconn.on('end', (msg) => {
             logger.debug(`${device.name} Controller enip socket end ${msg}`);
@@ -911,50 +969,28 @@ function GenericEthernetIPclient(_data, _logger, _events, _runtime) {
             logger.debug(`${device.name} Controller enip socket end ${msg}`);
             //aconn.established_conn = false;
         });
-        if (device.property.options) {
-            const path = Buffer.alloc(2);
-            path.writeUInt8(device.property.rack, 0);
-            path.writeUInt8(device.property.slot, 1);
-            await aconn.connect(addr, path, false);
-        } else {
-            await aconn.connect(addr, Buffer.from([]), false);            
-        }
+
+        await aconn.connect(addr, path, false);
         return aconn;
     }
+
     /**
      * Connect to the ethernet/IP device.  Several connections at once are possible.
      * 0-n IO Connections, one per IO table.  The ethernet/IP IO client binds to UDP
      * port 2222 (default) to recieve IO data.  For each IO connection/table a separate
      * TCP connection is made by the ethernet/IP client to setup/manage the IO data that
      * is exchanged.
-     * 
-     * If explicit messages (getAttributeSingle/sendAttributeSingle) or proprietary 
+     *
+     * If explicit messages (getAttributeSingle/sendAttributeSingle) or proprietary
      * Rockwell symbolic messages are exchanged, an additional TCP connection is made.
      */
     var _connect = async function () {
-
         await _disconnectAll();
-        var port = 44818;
-        var addr = device.property.address;
-        var ioport = device.property.ioport;
-        if (device.property.address.indexOf(':') !== -1) {
-            var addr = device.property.address.substring(0, device.property.address.indexOf(':'));
-            var temp = device.property.address.substring(device.property.address.indexOf(':') + 1);
-            port = parseInt(temp);
-        }
+        const { addr } = _parseAddressAndPath();
 
         conn = await _createConnection();
-
-        // conn = new STEthernetIp.Controller();
-        // if (device.property.options) {
-        //     const path = Buffer.alloc(2);
-        //     path.writeUInt8(device.property.rack, 0);
-        //     path.writeUInt8(device.property.slot, 1);
-        //     await conn.connect(addr, path, false);
-        // } else {
-        //     await conn.connect(addr, Buffer.from([]), false);            
-        // }
         logger.debug(`${device.name} ethernet/ip explicit/symbolic conn is now connected!!!!`);
+
         await _makeIOConnection(addr, device.property.ioport).catch(error => {
             logger.error(`${device.name} _makeIOConnections failed: ${error.message || error}`);
             throw (error);

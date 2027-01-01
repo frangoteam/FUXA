@@ -355,6 +355,9 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		if (this.data.device.type === DeviceType.SNMP) {
 			this.data.device.property.options = this.snmpOptions;
 		}
+		if (this.data.device.type === DeviceType.GenericEthernetIP && typeof this.data.device.property?.address === 'string') {
+			this.data.device.property.address = this.data.device.property.address.trim();
+		}
 	}
 
 	/**
@@ -446,6 +449,32 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 		this.data.device.property = this.data.device.property || {};
 		this.data.device.property.ioport = parseInt(this.data.device.property.ioport) || 2222;
 	}
+	
+	isValidEthernetIpAddress(address: string): boolean {
+		if (!address || typeof address !== 'string') {
+			return true;
+		}
+		const trimmed = address.trim();
+		if (!trimmed) {
+			return true;
+		}
+		const parts = trimmed.split('/');
+		const ipv4Regex = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+
+		// First segment must be a valid IPv4 address
+		if (!ipv4Regex.test(parts[0])) {
+			return false;
+		}
+		// Remaining hops must be either a numeric slot (0-255) or an IPv4 address
+		for (let i = 1; i < parts.length; i++) {
+			const hop = parts[i];
+			const isSlot = /^\d+$/.test(hop) && Number(hop) >= 0 && Number(hop) <= 255;
+			if (!isSlot && !ipv4Regex.test(hop)) {
+				return false;
+			}
+		}
+		return true;
+	}
 
 	ethernetIpModules(): EthernetIPModule[] {
 		return Object.values(this.data.device.modules || {});
@@ -493,6 +522,9 @@ export class DevicePropertyComponent implements OnInit, OnDestroy {
 			return true;
 		}
 		if (!device.name || !device.type) {
+			return false;
+		}
+		if (device.type === DeviceType.GenericEthernetIP && !this.isValidEthernetIpAddress(device.property?.address)) {
 			return false;
 		}
 		return (this.data.exist.find((n) => n === device.name)) ? false : true;
