@@ -1038,6 +1038,12 @@
             </div>
         </div>
     </div>
+    <div *ngIf="data.device.type === deviceType.ModbusTCP || data.device.type === deviceType.ModbusRTU" class="my-form-field item-block mt10">
+        <span>{{'device.modbus-address-map' | translate}} ({{modbusAddressMapCount}})</span>
+        <input type="file" accept=".csv,.json" (change)="importModbusAddressMap($event)">
+        <span *ngIf="modbusAddressMapError" class="form-input-error">{{modbusAddressMapError}}</span>
+        <button mat-button type="button" *ngIf="modbusAddressMapCount" (click)="clearModbusAddressMap()">{{'device.modbus-address-map-clear' | translate}}</button>
+    </div>
     <div mat-dialog-actions class="dialog-action">
         <button mat-raised-button (click)="onNoClick()">{{'dlg.cancel' | translate}}</button>
         <button mat-raised-button color="primary" [disabled]="!isValid(data.device)" (click)="onOkClick()"

@@ -1,3 +1,4 @@
+import { ModbusAddressEntry, modbusMapMemory } from '../../../_helpers/modbus-address-map';
 import { Component, EventEmitter, OnInit, Inject, Output, OnDestroy } from '@angular/core';
 import { Device, ModbusTagType, Tag } from '../../../_models/device';
 import { AbstractControl, UntypedFormBuilder, UntypedFormGroup, ValidationErrors, ValidatorFn, Validators } from '@angular/forms';
@@ -20,6 +21,23 @@ export class TagPropertyEditModbusComponent implements OnInit, OnDestroy {
         'Input Registers (Read  300001-365536)': '300000',
         'Holding Registers (Read/Write  400001-465535)': '400000'
     };
+    get addressMap(): ModbusAddressEntry[] {
+        const entries = this.data.device.property?.addressMap;
+        return Array.isArray(entries) ? entries : [];
+    }
+
+    selectedMapSymbol = '';
+
+    applyMapSymbol(symbol: string): void {
+        const entry = this.addressMap.find(item => item.symbol === symbol);
+        if (!entry || !Object.prototype.hasOwnProperty.call(modbusMapMemory, entry.table)) { return; }
+        this.formGroup.patchValue({
+            tagMemoryAddress: modbusMapMemory[entry.table],
+            tagAddress: entry.offset,
+            tagType: entry.type
+        });
+    }
+
     existingNames = [];
     error: string;
     private destroy$ = new Subject<void>();

@@ -15,6 +15,13 @@
                   {{formGroup.controls.tagName.errors?.name}}
             </span>
         </div>
+        <div *ngIf="addressMap.length" class="my-form-field item-block mt10">
+            <span>{{'device.modbus-address-symbol' | translate}}</span>
+            <mat-select [(value)]="selectedMapSymbol" (selectionChange)="applyMapSymbol($event.value)">
+                <mat-option value="">{{'device.modbus-address-manual' | translate}}</mat-option>
+                <mat-option *ngFor="let entry of addressMap" [value]="entry.symbol">{{entry.symbol}}</mat-option>
+            </mat-select>
+        </div>
         <div class="my-form-field item-block mt10">
             <span>{{'device.tag-property-register' | translate}}</span>
             <mat-select formControlName="tagMemoryAddress">

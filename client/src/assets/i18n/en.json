@@ -1,4 +1,8 @@
 {
+    "device.modbus-address-map": "Modbus address map (CSV or JSON)",
+    "device.modbus-address-map-clear": "Clear address map",
+    "device.modbus-address-symbol": "Address symbol",
+    "device.modbus-address-manual": "Manual addressing",
     "with param": "sample {{value}}",
     "app.home": "Home",
     "app.lab": "Lab",
