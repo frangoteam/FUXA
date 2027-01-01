@@ -72,7 +72,7 @@ jobs:
     - name: Use the target architecture for the server sqlite3 (macOS)
       if: matrix.os == 'macos-latest'
       run: |
-        npx --no-install prebuild-install -r napi --platform darwin --arch ${{ matrix.arch }}
+        node ../prebuild-install/bin.js -r napi --platform darwin --arch ${{ matrix.arch }}
         file build/Release/node_sqlite3.node | grep -q "${{ matrix.arch == 'x64' && 'x86_64' || 'arm64' }}"
       working-directory: ./app/electron/server/node_modules/sqlite3
 
