@@ -1429,6 +1429,7 @@
     "bag.property-color": "颜色",
     "bag.property-fill": "Fill",
     "alarms.list-title": "警报器设置",
+    "alarms.list-no-matches": "没有匹配的告警",
     "alarms.list-name": "名称",
     "alarms.list-device": "设备/变量",
     "alarms.list-highhigh": "高高",

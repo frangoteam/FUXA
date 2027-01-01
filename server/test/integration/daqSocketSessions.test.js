@@ -12,6 +12,7 @@ const Events = require('../../runtime/events');
 const utils = require('../../runtime/utils');
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
+const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
 const SECRET = 'daq-session-fixture-only';
 
 function waitForEvent(client, event, predicate = () => true) {
@@ -42,7 +43,7 @@ function loadBrowserClient() {
     return context.io;
 }
 
-function registerRuntime(io, getNodeValues) {
+function registerRuntime(io, getNodeValues, settings = {}) {
     const init = () => Promise.resolve();
     const dependencies = {
         bluebird: require('bluebird'), './events': Events, './utils': utils,
@@ -58,6 +59,8 @@ function registerRuntime(io, getNodeValues) {
         'recipes/recipe-storage', 'recipes/recipe-service']) {
         dependencies[`./${name}`] = { init };
     }
+    // every user exists with the groups of the test tokens
+    dependencies['./users'] = { init: () => Promise.resolve(), onUserChange() {}, getUserCache: () => ({ groups: 1 }) };
     for (const name of ['alarms', 'notificator', 'scripts', 'jobs']) {
         dependencies[`./${name}`] = { create: () => ({}) };
     }
@@ -74,7 +77,7 @@ function registerRuntime(io, getNodeValues) {
         secretCode: SECRET,
         getGuestToken: () => jwt.sign({ id: 'guest', groups: 0 }, SECRET, { expiresIn: '1m' })
     } },
-        { secureEnabled: true }, { info() {}, warn() {}, error() {} }, new EventEmitter());
+        { secureEnabled: true, ...settings }, { info() {}, warn() {}, error() {} }, new EventEmitter());
 }
 
 describe('DAQ history over real Socket.IO sessions', () => {
@@ -84,14 +87,14 @@ describe('DAQ history over real Socket.IO sessions', () => {
     let a;
     let b;
 
-    async function start(getNodeValues) {
+    async function start(getNodeValues, settings) {
         calls = [];
         const server = http.createServer();
         io = new Server(server, { serveClient: false, transports: ['websocket'] });
         registerRuntime(io, (...args) => {
             calls.push(args);
             return getNodeValues(...args);
-        });
+        }, settings);
         io.on('connection', socket => {
             // Acknowledgements provide an ordering barrier on each connection:
             // assert absence only after earlier outbound packets have arrived.
@@ -205,6 +208,36 @@ describe('DAQ history over real Socket.IO sessions', () => {
             }
         });
     }
+
+    it('reads a single result one tag and one 7-day chunk at a time, without boundary duplicates', async () => {
+        await start(async (sid, from, to) => [{ sid, from, to }]);
+        const end = 1000 + SEVEN_DAYS + 100;
+        const complete = waitForEvent(a, 'daq-result');
+        a.emit('daq-query', query({ sids: ['tag-b', 'tag-a'], to: end }));
+        await complete;
+
+        assert.deepEqual(a.messages[0].payload, {
+            gid: 'shared-chart', result: [
+                [{ sid: 'tag-b', from: 1000, to: 1000 + SEVEN_DAYS }, { sid: 'tag-b', from: 1001 + SEVEN_DAYS, to: end }],
+                [{ sid: 'tag-a', from: 1000, to: 1000 + SEVEN_DAYS }, { sid: 'tag-a', from: 1001 + SEVEN_DAYS, to: end }]
+            ], chunk: { index: 1, of: 1 }
+        });
+        await barrier(a);
+        assert.equal(a.messages.length, 1);
+        assert.deepEqual(calls.map(([sid]) => sid), ['tag-b', 'tag-b', 'tag-a', 'tag-a']);
+    });
+
+    it('refuses a single result that exceeds the maximum number of values', async () => {
+        await start(async (sid, from, to) => [{ dt: from }, { dt: to }], { daqMaxPoints: 3 });
+        const response = waitForEvent(a, 'daq-error');
+        a.emit('daq-query', query({ to: 1000 + SEVEN_DAYS * 3 }));
+
+        assert.match((await response).error, /maximum of 3 values/);
+        await barrier(a);
+        assert.equal(a.messages.length, 1);
+        // stops reading as soon as the limit is exceeded
+        assert.equal(calls.length, 2);
+    });
 
     it('isolates concurrent requests with identical chart IDs completed in reverse order', async () => {
         const pending = new Map();

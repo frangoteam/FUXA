@@ -48,6 +48,8 @@ function createRuntime(getNodeValues) {
         'recipes/recipe-storage', 'recipes/recipe-service']) {
         dependencies[`./${name}`] = { init: () => Promise.resolve() };
     }
+    // every user exists with the groups of the test tokens
+    dependencies['./users'] = { init: () => Promise.resolve(), onUserChange() {}, getUserCache: () => ({ groups: 1 }) };
     for (const name of ['alarms', 'notificator', 'scripts', 'jobs']) {
         dependencies[`./${name}`] = { create: () => ({}) };
     }

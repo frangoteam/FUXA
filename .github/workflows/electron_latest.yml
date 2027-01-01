@@ -24,10 +24,10 @@ jobs:
             arch: arm64
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
 
     - name: Setup Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@v7
       with:
         node-version: '22'
 
@@ -67,6 +67,14 @@ jobs:
         cp -r server/. app/electron/server/
         cp -r client/dist/. app/electron/client/dist
       shell: bash
+
+    # The x64 package is built on an arm64 runner, where npm installs the arm64 sqlite3
+    - name: Use the target architecture for the server sqlite3 (macOS)
+      if: matrix.os == 'macos-latest'
+      run: |
+        node ../prebuild-install/bin.js -r napi --platform darwin --arch ${{ matrix.arch }}
+        file build/Release/node_sqlite3.node | grep -q "${{ matrix.arch == 'x64' && 'x86_64' || 'arm64' }}"
+      working-directory: ./app/electron/server/node_modules/sqlite3
 
     - name: Install app dependencies for Electron
       run: npx electron-builder install-app-deps
@@ -112,7 +120,7 @@ jobs:
       shell: bash
 
     - name: Upload artifact
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: FUXA-${{ matrix.os }}-${{ matrix.arch }}
         path: app/electron/artifacts/*

@@ -148,6 +148,58 @@ describe('GET /api/project - IoTHTTP viewer sanitization', () => {
         expect(device.tags['tag-object'].options.write.path).to.equal('/set');
     });
 
+    it('redacts credentials written in the device connection strings for a viewer', async () => {
+        project = {
+            devices: {
+                'dev-webapi': {
+                    id: 'dev-webapi', name: 'api', type: 'WebAPI',
+                    property: {
+                        address: 'http://apiuser:secret-userinfo@10.0.0.1:8080/api/tags',
+                        getTags: 'https://apiuser:p@ss-secret@10.0.0.1/get?x=1',
+                        postTags: 'http://10.0.0.1/post?user=a@b',
+                        headers: '{"Cookie":"session=secret-cookie"}'
+                    },
+                    tags: {}
+                },
+                'dev-mqtt': {
+                    id: 'dev-mqtt', name: 'broker', type: 'MQTTclient',
+                    property: { address: 'mqtt://mqttuser:secret-mqtt@broker.local:1883' },
+                    tags: { t1: { id: 't1', name: 'cam', address: 'rtsp://cam:secret-tag@10.0.0.9/stream' } }
+                },
+                'dev-odbc': {
+                    id: 'dev-odbc', name: 'db', type: 'ODBC',
+                    property: { address: 'Driver={PostgreSQL};Server=db.local;Uid=fuxa;Pwd={secret;odbc};Database=x' }
+                }
+            },
+            hmi: {
+                views: [{
+                    id: 'v1', name: 'main',
+                    items: { i1: { id: 'i1', property: { address: 'http://user:visible@cam.local/' } } }
+                }]
+            }
+        };
+        await startServer(NON_ADMIN_PERMISSION);
+
+        const response = await getJson(server, '/api/project');
+
+        expect(response.statusCode).to.equal(200);
+        const body = JSON.stringify(response.body.devices);
+        for (const secret of ['secret-userinfo', 'p@ss-secret', 'secret-mqtt', 'secret-tag', 'secret;odbc', 'secret-cookie']) {
+            expect(body, secret).to.not.include(secret);
+        }
+        const devices = response.body.devices;
+        expect(devices['dev-webapi'].property.address).to.equal('http://[REDACTED]@10.0.0.1:8080/api/tags');
+        expect(devices['dev-webapi'].property.getTags).to.equal('https://[REDACTED]@10.0.0.1/get?x=1');
+        // an @ after the host is not userinfo
+        expect(devices['dev-webapi'].property.postTags).to.equal('http://10.0.0.1/post?user=a@b');
+        expect(devices['dev-webapi'].property.headers).to.equal(undefined);
+        expect(devices['dev-mqtt'].property.address).to.equal('mqtt://[REDACTED]@broker.local:1883');
+        expect(devices['dev-odbc'].property.address)
+            .to.equal('Driver={PostgreSQL};Server=db.local;Uid=fuxa;Pwd=[REDACTED];Database=x');
+        // view addresses are used by the viewer's browser and are kept as configured
+        expect(response.body.hmi.views[0].items.i1.property.address).to.equal('http://user:visible@cam.local/');
+    });
+
     it('keeps the free JSON fields for an admin', async () => {
         project = makeProject();
         await startServer(ADMIN_PERMISSION);
@@ -159,5 +211,61 @@ describe('GET /api/project - IoTHTTP viewer sanitization', () => {
         expect(device.property.headers).to.equal('{"X-Token":"secret-header"}');
         expect(JSON.parse(device.tags['tag-string'].options).write.template)
             .to.equal('{"token":"{token}","value":{value}}');
+    });
+});
+
+describe('GET /api/project - built-in admin removed or demoted', () => {
+    let server;
+
+    before(async () => {
+        const chai = await import('chai');
+        expect = chai.expect;
+    });
+
+    afterEach(done => {
+        server.close(done);
+    });
+
+    // token of the built-in admin issued before the change: the JWT still says admin/-1,
+    // the permission from the current user store (checkGroupsFnc) does not
+    async function startServer(permission) {
+        const runtime = {
+            settings: { secureEnabled: true },
+            project: { getProject: async () => makeProject() },
+            logger: { error() { } }
+        };
+        const secureFnc = (req, res, next) => {
+            req.userId = 'admin';
+            req.userGroups = ADMIN_PERMISSION;
+            req.isAuthenticated = true;
+            next();
+        };
+        projectsApi.init(runtime, secureFnc, () => permission);
+
+        const app = express();
+        app.use(projectsApi.app());
+        server = await new Promise(resolve => {
+            const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+        });
+    }
+
+    for (const [label, permission] of [['removed', null], ['demoted', 0]]) {
+        it(`sanitizes the project for a ${label} built-in admin`, async () => {
+            await startServer(permission);
+
+            const response = await getJson(server, '/api/project');
+
+            expect(response.statusCode).to.equal(200);
+            expect(response.body.devices['dev-1'].property.headers).to.equal(undefined);
+        });
+    }
+
+    it('keeps the full project for the current built-in admin', async () => {
+        await startServer(ADMIN_PERMISSION);
+
+        const response = await getJson(server, '/api/project');
+
+        expect(response.statusCode).to.equal(200);
+        expect(response.body.devices['dev-1'].property.headers).to.equal('{"X-Token":"secret-header"}');
     });
 });

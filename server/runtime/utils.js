@@ -191,6 +191,13 @@ var utils = module.exports = {
         } catch { }
     },
 
+    /**
+     * True if the key (string or number) is an own property of the object, not inherited from its prototype
+     */
+    hasOwnKey: function (obj, key) {
+        return (typeof key === 'string' || typeof key === 'number') && Object.prototype.hasOwnProperty.call(obj, key);
+    },
+
     mergeObjectsValues: function (obj1, obj2) {
         if (typeof obj1 === 'object' && typeof obj2 === 'object') {
             for (let key in obj2) {
@@ -305,6 +312,15 @@ var utils = module.exports = {
           chunks.push(array.slice(i, i + chunkSize));
         }
         return chunks;
+    },
+
+    /**
+     * Maximum number of DAQ values a single history query may load in memory
+     * (settings.daqMaxPoints, default 2,000,000)
+     */
+    getDaqMaxPoints: (settings) => {
+        const value = Number(settings && settings.daqMaxPoints);
+        return Number.isInteger(value) && value > 0 ? value : 2000000;
     },
 
     chunkTimeRange: (start, end, chunkSize) => {

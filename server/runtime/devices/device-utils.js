@@ -4,6 +4,9 @@ const dayjs = require('dayjs');
 const duration = require('dayjs/plugin/duration');
 dayjs.extend(duration);
 
+// Last value accepted by the deadband, before the scale: the composed value is in another unit, it can't be compared
+const deadbandValues = new WeakMap();   // key = tag definition
+
 module.exports = {
 
     tagDaqToSave: function (tag, timestamp) {
@@ -32,9 +35,15 @@ module.exports = {
                 const isCollection = Array.isArray(value) || ArrayBuffer.isView(value);
                 if (!isCollection && !(type === 'String' || type === 'ByteString' || type === 'string') && utils.isNumber(value, obj)) {
                     value = obj.value;
-                    if (tag.deadband && tag.deadband.value && !utils.isNullOrUndefined(oldValue)) {
-                        if (Math.abs(value - oldValue) <= tag.deadband.value) {
-                            value = oldValue;
+                    if (tag.deadband && tag.deadband.value) {
+                        if (!utils.isNullOrUndefined(oldValue)) {
+                            const reference = tag.scale ? deadbandValues.get(tag) : oldValue;
+                            if (Math.abs(value - reference) <= tag.deadband.value) {
+                                value = reference;
+                            }
+                        }
+                        if (tag.scale) {
+                            deadbandValues.set(tag, value);
                         }
                     }
                     if (tag.scale) {

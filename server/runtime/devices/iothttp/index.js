@@ -348,9 +348,12 @@ function HTTPclient(_data, _logger, _events, _runtime) {
     function setAtPath(obj, path, value) {
         const parts = String(path || '/').split('/').filter(Boolean);
         if (parts.length === 0) return value;
+        // the path comes from the endpoint: never write on the shared object prototype
+        if (parts.includes('__proto__')) return obj;
+        if (!obj || typeof obj !== 'object') obj = {};
         let cur = obj;
         for (let i = 0; i < parts.length - 1; i++) {
-            if (cur[parts[i]] === undefined || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+            if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
             cur = cur[parts[i]];
         }
         cur[parts[parts.length - 1]] = value;

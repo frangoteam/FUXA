@@ -151,3 +151,81 @@ describe('Scheduler persistence reconciliation', () => {
         expect(persisted.schedules.Pump).to.have.length(1);
     });
 });
+
+describe('Scheduler overnight timers', () => {
+    let expect;
+    let clock;
+
+    before(async () => {
+        const chai = await import('chai');
+        expect = chai.expect;
+    });
+
+    afterEach(() => {
+        schedulerService.stopAllSchedulers();
+        clock.restore();
+    });
+
+    async function start(now, settings = {}) {
+        clock = sinon.useFakeTimers({ now });
+        const { runtime, rows, writes } = makeFixture([{ name: 'Pump', variableId: 'device.pump' }]);
+        const data = rows.get('scheduler-1');
+        Object.assign(data.schedules.Pump[0], {
+            days: [false, true, false, false, false, false, false],
+            startTime: '22:00',
+            endTime: '06:00',
+            ...settings
+        });
+        const active = [];
+        runtime.io.on('scheduler:event-active', event => active.push(event.active));
+        await schedulerService.init({}, runtime.logger, runtime);
+        await schedulerService.updateScheduler('scheduler-1', data);
+        return { runtime, rows, writes, active };
+    }
+
+    it('turns off on Tuesday morning for a Monday night timer', async () => {
+        const { writes, active } = await start(new Date(2026, 11, 21, 21, 59));
+        await clock.tickAsync(60 * 1000);
+        expect(writes.at(-1).value).to.equal(1);
+        await clock.tickAsync(8 * 60 * 60 * 1000);
+        expect(writes.map(write => write.value)).to.deep.equal([0, 1, 0]);
+        expect(active).to.deep.equal([false, true, false]);
+    });
+
+    it('ignores the morning before the selected night', async () => {
+        const { writes, active } = await start(new Date(2026, 11, 21, 5));
+        await clock.tickAsync(60 * 60 * 1000);
+        expect(writes.map(write => write.value)).to.deep.equal([0]);
+        expect(active).to.deep.equal([false]);
+    });
+
+    it('restores and enforces an overnight timer after midnight', async () => {
+        const { runtime, writes, active } = await start(new Date(2026, 11, 22, 5));
+        expect(active).to.deep.equal([true]);
+        await clock.tickAsync(2000);
+        runtime.events.emit('tag-value:changed', { id: 'device.pump', value: 0 });
+        await clock.tickAsync(1);
+        expect(writes.map(write => write.value)).to.deep.equal([1, 1]);
+    });
+
+    it('removes a one-time Saturday timer after it ends on Sunday', async () => {
+        const { rows, writes } = await start(new Date(2026, 11, 19, 22), {
+            days: [false, false, false, false, false, false, true],
+            recurring: false
+        });
+        await clock.tickAsync(8 * 60 * 60 * 1000);
+        expect(writes.map(write => write.value)).to.deep.equal([1, 0]);
+        expect(rows.get('scheduler-1').schedules.Pump).to.be.empty;
+    });
+
+    it('ends a December 31 timer on January 1 only', async () => {
+        const { writes, active } = await start(new Date(2027, 0, 1, 5), {
+            monthMode: true,
+            months: Array.from({ length: 12 }, (_, month) => month === 11),
+            daysOfMonth: Array.from({ length: 31 }, (_, day) => day === 30)
+        });
+        await clock.tickAsync(25 * 60 * 60 * 1000);
+        expect(writes.map(write => write.value)).to.deep.equal([1, 0]);
+        expect(active).to.deep.equal([true, false]);
+    });
+});

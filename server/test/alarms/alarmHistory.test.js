@@ -219,6 +219,37 @@ describe('Alarms history', () => {
             expect(viewerHistory).to.deep.equal([]);
         });
 
+        it('hides rows of deleted alarms from guests only (GHSA-9gr2)', async function () {
+            // two manager start-ups of ~2.3 s each
+            this.timeout(30000);
+            const current = makeProjectAlarm('current-alarm', 'device-a^~^tag-a', {});
+            const query = { start: 0, end: Number.MAX_SAFE_INTEGER };
+            for (const userRole of [false, true]) {
+                await initManager({ secureEnabled: true, userRole }, [current], [
+                    makeStoredAlarm('current-alarm^~^highhigh', 'highhigh', 1710000000000),
+                    makeStoredAlarm('deleted-alarm^~^highhigh', 'highhigh', 1710000001000)
+                ]);
+                const names = async (permission) => (await manager.getAlarmsHistory(query, permission)).map(alarm => alarm.name).sort();
+                for (const guest of [['guest'], undefined, null]) {
+                    expect(await names(guest), `userRole ${userRole} guest ${JSON.stringify(guest)}`).to.deep.equal(['current-alarm']);
+                }
+                const user = userRole ? { info: { roles: ['operator'] }, groups: 0 } : 1;
+                expect(await names(user)).to.deep.equal(['current-alarm', 'deleted-alarm']);
+                expect(await names(-1)).to.deep.equal(['current-alarm', 'deleted-alarm']);
+                manager.stop();
+                await alarmstorage.close();
+                storageOpen = false;
+                try { fs.rmSync(workDir, { recursive: true, force: true }); } catch (_) {}
+                workDir = null;
+            }
+        });
+
+        it('keeps the rows of deleted alarms when security is disabled', async () => {
+            await initManager({}, [], [makeStoredAlarm('deleted-alarm^~^highhigh', 'highhigh', 1710000000000)]);
+            const history = await manager.getAlarmsHistory({ start: 0, end: Number.MAX_SAFE_INTEGER });
+            expect(history.map(alarm => alarm.name)).to.deep.equal(['deleted-alarm']);
+        });
+
         it('keeps admin alarm history unfiltered', async () => {
             const alarmA = makeProjectAlarm('visible-alarm', 'device-a^~^tag-a', { permission: 1 << 8 });
             const alarmB = makeProjectAlarm('hidden-alarm', 'device-a^~^tag-b', { permission: 2 << 8 });

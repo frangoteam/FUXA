@@ -93,6 +93,12 @@ function MQTTclient(_data, _logger, _events, _runtime) {
                         });
                         client.on("close", function (err) {
                             logger.warn(`'${data.name}' client close ${data.property.address}`, true);
+                            // A broker that closes the socket without an MQTT error emits only 'close':
+                            // settle a connect still pending so the device can retry (no-op once settled).
+                            if (client && !client.connected) {
+                                _checkWorking(false);
+                                reject(err || new Error('connection closed'));
+                            }
                         });
                         client.on("error", function (err) {
                             logger.error(`'${data.name}' try to connect error! ${err}`);

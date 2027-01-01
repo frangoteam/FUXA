@@ -6,6 +6,7 @@ var snap7;
 var datatypes;
 const utils = require('../../utils');
 const deviceUtils = require('../device-utils');
+const { toBoolean } = require('./boolean');
 
 const MAX_MIX_ITEM = 20;
 
@@ -732,28 +733,6 @@ function loadSnap7Lib(manager) {
         if (!snap7 && manager) { try { snap7 = manager.require('node-snap7'); } catch { } }
     }
     return !!snap7;
-}
-
-/**
- * Value written to a BOOL tag, as true/false.
- * parseFloat() cannot be used for BOOL: parseFloat(true) is NaN, which the formatter
- * writes as 0, so writing `true` cleared the bit. Numbers and numeric strings behave
- * as before (non-zero is true); 'true'/'on' and 'false'/'off' are also accepted.
- */
-function toBoolean(value) {
-    if (typeof value === 'string') {
-        const text = value.trim().toLowerCase();
-        if (text === 'true' || text === 'on') {
-            return true;
-        }
-        if (text === 'false' || text === 'off') {
-            return false;
-        }
-        const number = parseFloat(text);
-        return !Number.isNaN(number) && number !== 0;
-    }
-    const number = Number(value);
-    return !Number.isNaN(number) && number !== 0;
 }
 
 function DbItem(dbnum) {

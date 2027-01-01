@@ -26,6 +26,10 @@ updates:
       server-dependencies:
         patterns:
           - "*"
+      server-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
     ignore:
       - dependency-name: "jsonata"
@@ -56,6 +60,10 @@ updates:
       client-dependencies:
         patterns:
           - "*"
+      client-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
     ignore:
       - dependency-name: "@angular/*"
@@ -84,8 +92,38 @@ updates:
     labels:
       - "electron"
 
+    groups:
+      electron-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
     ignore:
       - dependency-name: "electron-builder"
       - dependency-name: "electron"
         update-types:
           - "version-update:semver-major"
+
+  # ========================
+  # GITHUB ACTIONS
+  # ========================
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+
+    rebase-strategy: disabled
+
+    open-pull-requests-limit: 2
+
+    labels:
+      - "dependencies"
+
+    # The Docker actions publish the images: keep them in their own pull request
+    groups:
+      docker-actions:
+        patterns:
+          - "docker/*"
+      github-actions:
+        patterns:
+          - "*"

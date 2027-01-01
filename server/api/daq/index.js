@@ -75,8 +75,10 @@ module.exports = {
                         res.json(dbfncs);
                     } else {
                         const timeChunks = utils.chunkTimeRange(query.from, query.to, TIME_CHUNK_SIZE);
+                        const maxPoints = utils.getDaqMaxPoints(runtime.settings);
                         (async () => {
                             const values = [];
+                            let points = 0;
                             // Process one tag and time chunk at a time to avoid concurrent
                             // unbounded SQLite result materialization across tags.
                             for (const sid of query.sids) {
@@ -91,6 +93,14 @@ module.exports = {
                                     // so samples on a boundary are not returned twice.
                                     const chunkStart = chunkIndex === 0 ? chunk.start : chunk.start + 1;
                                     const chunkValues = await runtime.daqStorage.getNodeValues(sid, chunkStart, chunk.end);
+                                    // Bound the values held in memory for the whole response
+                                    points += chunkValues.length;
+                                    if (points > maxPoints) {
+                                        return res.status(400).json({
+                                            error: "too_many_points",
+                                            message: `DAQ query exceeds the maximum of ${maxPoints} values, reduce the time range or the number of tags`
+                                        });
+                                    }
                                     for (const value of chunkValues) {
                                         tagValues.push(value);
                                     }

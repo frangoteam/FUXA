@@ -78,9 +78,15 @@ function registerRuntime(io, log, settings) {
     };
     dependencies['./users'] = {
         init,
+        onUserChange() { },
         getUserCache: (userId) => {
             calls.getUserCache++;
-            return USER_ROLES[userId] ? { groups: 0, info: { roles: USER_ROLES[userId] } } : undefined;
+            // the test users are 'user<groups>', as in the tokens
+            if (!/^user\d+$/.test(userId)) {
+                return undefined;
+            }
+            const groups = Number(userId.slice(4));
+            return USER_ROLES[userId] ? { groups, info: { roles: USER_ROLES[userId] } } : { groups, info: {} };
         }
     };
     for (const name of ['apikeys', 'plugins',
@@ -400,6 +406,8 @@ describe('tag permission realtime broadcast', () => {
             assert.equal(tagPermission.isActive(), false);
             const viewer = await session(VIEWER);
             const other = await session(OPERATOR);
+            // the user is read once at the connection, then never on the events
+            calls.getUserCache = 0;
             assert.deepEqual(await subscribe(viewer, ['open', 'secret']), []);
             await subscribe(other, ['open']);
 
@@ -433,7 +441,7 @@ describe('tag permission realtime broadcast', () => {
             await barrier(viewer);
             assert.deepEqual(calls.enableDevice, [['Plc', true]]);
 
-            // the user permission has never been computed and no read filter is kept on the sockets
+            // after the connection the user permission has never been computed and no read filter is kept on the sockets
             assert.equal(calls.getUserCache, 0);
             io.sockets.sockets.forEach(socket => assert.ok(!socket.tagsReadFilter));
             assert.deepEqual(errors, []);

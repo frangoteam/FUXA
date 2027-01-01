@@ -13,7 +13,7 @@ function _gen(bytes, bFn, S7WordLen) {
     bytes,
     parser: (buffer, offset = 0) => buffer['read'+bFn](offset),
     formatter: v => {
-      const b = new Buffer(bytes);
+      const b = Buffer.alloc(bytes);
       b['write'+bFn](v);
       return b;
     },

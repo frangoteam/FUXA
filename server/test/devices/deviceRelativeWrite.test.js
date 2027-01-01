@@ -38,7 +38,7 @@ function createDevice(currentValue) {
         type: Device.DeviceType.GenericEthernetIP,
         enabled: true,
         property: {},
-        tags: {}
+        tags: { speed: { id: 'speed' } }
     }, runtime);
     return { device, writes };
 }

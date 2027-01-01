@@ -685,16 +685,23 @@ export class Utils {
         return Math.floor(differenceInMilliseconds / 1000);
     }
 
+    /**
+     * Check if the url is safe to be used as iframe src: only http(s), absolute or relative,
+     * or exactly 'about:blank' (to clear the iframe).
+     * The url is resolved like the browser does (relative to the page), so schemes as
+     * javascript:, data:, blob: or file: are refused also if written with case, spaces or tabs.
+     */
     static isValidUrl(url: string): boolean {
-        try {
-            // Check if it's an absolute URL
-            new URL(url);
+        if (typeof url !== 'string' || !url.trim()) {
+            return false;
+        }
+        if (url === 'about:blank') {
             return true;
+        }
+        try {
+            const parsed = new URL(url, window.location.href);
+            return parsed.protocol === 'http:' || parsed.protocol === 'https:';
         } catch (error) {
-            // Check if it's a relative URL (starts with / or is a valid relative path)
-            if (url.startsWith('/') || (!url.includes('://') && url.length > 0)) {
-                return true;
-            }
             return false;
         }
     }

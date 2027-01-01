@@ -7,7 +7,7 @@ import { Subscription } from 'rxjs';
 import { ProjectService } from '../../_services/project.service';
 import { TranslateService } from '@ngx-translate/core';
 import { AlarmPropertyComponent } from '../alarm-property/alarm-property.component';
-import { Alarm, AlarmSubProperty, AlarmSubActions } from '../../_models/alarm';
+import { Alarm, AlarmProperty, AlarmSubProperty, AlarmSubActions } from '../../_models/alarm';
 import { ToastNotifierService } from '../../_services/toast-notifier.service';
 import { AlarmImportDialogComponent, AlarmImportMode } from './alarm-import-dialog/alarm-import-dialog.component';
 
@@ -20,7 +20,7 @@ import { AlarmImportDialogComponent, AlarmImportMode } from './alarm-import-dial
 export class AlarmListComponent implements OnInit, AfterViewInit, OnDestroy {
 
     displayedColumns = ['select', 'name', 'device', 'highhigh', 'high', 'low', 'info', 'actions', 'remove'];
-    dataSource = new MatTableDataSource([]);
+    dataSource = new MatTableDataSource<Alarm>([]);
     importingAlarms = false;
 
     private subscriptionLoad: Subscription;
@@ -36,6 +36,10 @@ export class AlarmListComponent implements OnInit, AfterViewInit, OnDestroy {
         private toastNotifyService: ToastNotifierService) { }
 
     ngOnInit() {
+        this.dataSource.filterPredicate = (alarm, filter) => {
+            const name = String(alarm.name ?? '').toLowerCase();
+            return name.includes(filter) || this.getVariableLabel(alarm.property).toLowerCase().includes(filter);
+        };
         this.loadAlarms();
         this.subscriptionLoad = this.projectService.onLoadHmi.subscribe(res => {
             this.loadAlarms();
@@ -54,6 +58,10 @@ export class AlarmListComponent implements OnInit, AfterViewInit, OnDestroy {
             }
         } catch (e) {
         }
+    }
+
+    applyFilter(value: string) {
+        this.dataSource.filter = value.trim().toLowerCase();
     }
 
     onAddAlarm() {
@@ -228,13 +236,14 @@ export class AlarmListComponent implements OnInit, AfterViewInit, OnDestroy {
         return '';
     }
 
-    getVariableLabel(varProp) {
-        if (!varProp.variableId) {
+    getVariableLabel(property: AlarmProperty) {
+        const variableId = property?.variableId;
+        if (!variableId) {
             return '';
         }
-        let device = this.projectService.getDeviceFromTagId(varProp.variableId);
+        const device = this.projectService.getDeviceFromTagId(variableId);
         if (device) {
-            return device.name + ' - ' + device.tags[varProp.variableId].name;
+            return device.name + ' - ' + device.tags[variableId].name;
         }
         return '';
     }

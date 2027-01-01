@@ -54,6 +54,22 @@ export class HtmlImageComponent extends GaugeBaseComponent {
         return Array.from(element.children).find(child => child.tagName === 'rect');
     }
 
+    /**
+     * Parses the SVG of a widget. Widgets saved before #2783 stored the container's
+     * innerHTML, where XHTML controls in foreignObject lose their closing slash
+     * (`<input ...>`) and the SVG is no longer well-formed XML. Those are read with
+     * the HTML parser instead; `legacy` tells the caller to store them as XML again.
+     */
+    static parseSvgContent(svgContent: string): { svgElement: SVGSVGElement; legacy: boolean } {
+        const svgDocument = new DOMParser().parseFromString(svgContent, 'image/svg+xml');
+        if (!svgDocument.querySelector('parsererror')) {
+            return { svgElement: svgDocument.querySelector('svg'), legacy: false };
+        }
+        const htmlDocument = new DOMParser().parseFromString(svgContent, 'text/html');
+        const svgElement = htmlDocument.querySelector('svg');
+        return svgElement ? { svgElement, legacy: true } : { svgElement: svgDocument.querySelector('svg'), legacy: false };
+    }
+
     static initElement(gaugeSettings: GaugeSettings, isview: boolean): HTMLElement {
         let svgImageContainer = null;
         let ele = document.getElementById(gaugeSettings.id);
@@ -65,9 +81,7 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                 if (SvgUtils.isSVG(gaugeSettings.property.address) && svgContent) {
                     svgImageContainer.innerHTML = '';
                     svgImageContainer.setAttribute('type', HtmlImageComponent.propertyWidgetType);
-                    const parser = new DOMParser();
-                    const svgDocument = parser.parseFromString(svgContent, 'image/svg+xml');
-                    const svgElement = svgDocument.querySelector('svg');
+                    const { svgElement, legacy } = HtmlImageComponent.parseSvgContent(svgContent);
                     const originSize = SvgUtils.getSvgSize(svgElement);
                     SvgUtils.resizeSvgNodes(svgImageContainer.parentElement.parentElement, originSize);
                     svgImageContainer.parentElement?.parentElement?.removeAttribute('stroke');
@@ -88,12 +102,15 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                             ...gaugeSettings.property,
                             type: HtmlImageComponent.propertyWidgetType,
                             svgGuid: svgGuid,
-                            svgContent: svgImageContainer.innerHTML,
+                            svgContent: new XMLSerializer().serializeToString(svgElement),
                             scriptContent: { moduleId: moduleId, content: widgetResult?.content },
                             varsToBind: Utils.mergeArray([widgetResult?.vars, gaugeSettings.property.varsToBind], 'originalName')
                         };
                     } else {
                         svgImageContainer.appendChild(svgElement);
+                        if (legacy) {
+                            gaugeSettings.property.svgContent = new XMLSerializer().serializeToString(svgElement);
+                        }
                     }
                     if (gaugeSettings.property.scriptContent) {
                         const newScript = document.createElement('script');
@@ -125,7 +142,7 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                 const boxSize = SvgUtils.getSvgSize(svgImageContainer.parentElement);
                 svgElement.setAttribute('width', boxSize.width.toString());
                 svgElement.setAttribute('height', boxSize.height.toString());
-                gaugeSettings.property.svgContent = svgImageContainer.innerHTML;
+                gaugeSettings.property.svgContent = new XMLSerializer().serializeToString(svgElement);
             }
         }
     }
@@ -227,10 +244,10 @@ export class HtmlImageComponent extends GaugeBaseComponent {
                     if (ga.property.type === HtmlImageComponent.propertyWidgetType && ga.property.scriptContent && ga.property.varsToBind?.length) {
                         const scriptContent = ga.property.scriptContent;
                         if (window[scriptContent.moduleId]?.['putValue']) {
-                            const widgetVar = <WidgetPropertyVariable>ga.property.varsToBind?.find((varToBind: WidgetPropertyVariable) => varToBind.variableId === sig.id);
-                            if (widgetVar) {
+                            // more variables of the widget can be bound to the same tag
+                            ga.property.varsToBind.filter((varToBind: WidgetPropertyVariable) => varToBind.variableId === sig.id).forEach(widgetVar => {
                                 window[scriptContent.moduleId]['putValue'](widgetVar.name, sig.value);
-                            }
+                            });
                         }
                     }
                 }

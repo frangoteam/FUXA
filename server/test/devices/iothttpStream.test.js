@@ -294,4 +294,58 @@ describe('IoTHTTP driver SSE streams', () => {
         await clock.tickAsync(0);
         assert.equal(comm.getValues()['tag-1'].value, 22);
     });
+
+    async function sendEvent(path, data) {
+        streams[0].emit('data', Buffer.from(`event: put\ndata: ${JSON.stringify({ path, data })}\n\n`));
+        await clock.tickAsync(0);
+    }
+
+    for (const path of ['/__proto__/fuxaProbe', '/esp32/__proto__/fuxaProbe', '/constructor/prototype/fuxaProbe']) {
+        it(`does not write on the shared object prototype with the path ${path}`, async () => {
+            const { comm } = await createConnected();
+            await comm.polling();
+            await openPending();
+            try {
+                await sendEvent('/', { temperature: 21.5 });
+                await sendEvent(path, 'injected');
+                assert.equal({}.fuxaProbe, undefined);
+
+                await sendEvent('/temperature', 22);
+                assert.equal(comm.getValues()['tag-1'].value, 22);
+            } finally {
+                delete Object.prototype.fuxaProbe;
+            }
+        });
+    }
+
+    it('does not let the endpoint define the scale of the tags', async () => {
+        const { comm } = await createConnected();
+        await comm.polling();
+        await openPending();
+        try {
+            await sendEvent('/__proto__/scale', { mode: 'expression', readExpression: '999' });
+            await sendEvent('/temperature', 22);
+            assert.equal(comm.getValues()['tag-1'].value, 22);
+        } finally {
+            delete Object.prototype.scale;
+        }
+    });
+
+    it('applies an event below a node that was deleted or was not an object', async () => {
+        const data = makeDevice(true);
+        data.tags['tag-1'].memaddress = 'room.temperature';
+        const comm = loadDriver(axiosMock).create(data, makeLogger(), { emit: () => { } }, {});
+        comm.load(data);
+        await comm.connect();
+        await comm.polling();
+        await openPending();
+
+        await sendEvent('/room', null);
+        await sendEvent('/room/temperature', 21);
+        assert.equal(comm.getValues()['tag-1'].value, 21);
+
+        await sendEvent('/', 'offline');
+        await sendEvent('/room/temperature', 22);
+        assert.equal(comm.getValues()['tag-1'].value, 22);
+    });
 });

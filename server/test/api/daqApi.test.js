@@ -29,12 +29,13 @@ describe('DAQ REST API history limits', () => {
     let server;
     let calls;
     let currentValueCalls;
+    let runtime;
 
     beforeEach(async () => {
         calls = [];
         currentValueCalls = [];
         const app = express();
-        const runtime = {
+        runtime = {
             project: {},
             daqStorage: {
                 async getNodeValues(sid, from, to) {
@@ -111,6 +112,29 @@ describe('DAQ REST API history limits', () => {
         ]]);
     });
 
+    it('refuses history queries that exceed the maximum number of values', async () => {
+        runtime.settings = { daqMaxPoints: 3 };
+        runtime.daqStorage.getNodeValues = async (sid, from, to) => {
+            calls.push([sid, from, to]);
+            return [{ dt: from }, { dt: to }];
+        };
+        const response = await request(server, { sids: ['tag-a'], from: 1000, to: 1000 + SIX_HOURS * 3 });
+
+        assert.equal(response.statusCode, 400);
+        assert.equal(response.body.error, 'too_many_points');
+        assert.match(response.body.message, /maximum of 3 values/);
+        // stops reading as soon as the limit is exceeded
+        assert.equal(calls.length, 2);
+    });
+
+    it('returns history queries within the maximum number of values', async () => {
+        runtime.settings = { daqMaxPoints: 2 };
+        const response = await request(server, { sids: ['tag-a', 'tag-b'], from: 1000, to: 2000 });
+
+        assert.equal(response.statusCode, 200);
+        assert.equal(response.body.length, 2);
+    });
+
     it('preserves current-value queries without reading history', async () => {
         const response = await request(server, { sids: ['tag-a'], from: 1000, to: 1000 });
 
@@ -145,6 +169,19 @@ describe('DAQ REST API history limits', () => {
             assert.equal(current.statusCode, 200);
             assert.deepEqual(JSON.parse(decodeURIComponent(current.headers['x-fuxa-unauthorized'])), { read: ['tag-b'] });
             assert.deepEqual(current.body, [[], [42]]);
+        });
+
+        it('does not return a restricted tag requested with an id that is not a string', async () => {
+            // ['tag-b'] is coerced to 'tag-b' by the storage and the device lookups
+            const history = await request(server, { sids: [['tag-b'], 'tag-a'], from: 1000, to: 2000 });
+            assert.equal(history.statusCode, 200);
+            assert.deepEqual(history.body, [[], [{ sid: 'tag-a', from: 1000, to: 2000 }]]);
+            assert.deepEqual(calls.map(call => call[0]), ['tag-a']);
+
+            const current = await request(server, { sids: [['tag-b'], { id: 'tag-b' }], from: 5000, to: 5000 });
+            assert.equal(current.statusCode, 200);
+            assert.deepEqual(current.body, [[], []]);
+            assert.deepEqual(currentValueCalls, []);
         });
 
         it('does not set the header when all tags are authorized', async () => {
