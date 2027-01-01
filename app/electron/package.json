@@ -12,14 +12,11 @@
     "author": "frangoteam",
     "license": "MIT",
     "devDependencies": {
-        "electron": "39.8.10",
-        "electron-builder": "25.1.8"
-    },
-    "dependencies": {
-        "sqlite3": "5.1.7"
+        "electron": "42.11.18",
+        "electron-builder": "26.18.0"
     },
     "overrides": {
-        "tar": "7.5.20"
+        "tar": "^7.5.24"
     },
     "build": {
         "appId": "com.frangoteam.fuxa",

@@ -143,7 +143,7 @@ For detailed installation and running instructions, see the documentation.
 ### Creating the Electron Application
 Electron is a framework for building cross-platform desktop applications using web technologies. An Electron application is standalone, meaning it can be run independently on your desktop without needing a web browser.
 
-To create the Electron application, you need to have node.js 18 installed. Follow these steps:
+To create the Electron application, you need to have Node.js 22.12 or newer installed. Follow these steps:
 
 Build Server and Client First
 ```
