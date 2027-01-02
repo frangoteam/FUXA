@@ -32,6 +32,10 @@ updates:
           - "*"
 
     ignore:
+      # Major updates are done by hand
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
       - dependency-name: "jsonata"
       - dependency-name: "electron-builder"
       - dependency-name: "electron"
@@ -66,6 +70,10 @@ updates:
           - "*"
 
     ignore:
+      # Major updates are done by hand
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
       - dependency-name: "@angular/*"
       - dependency-name: "@angular-devkit/*"
       - dependency-name: "@angular/cli"
