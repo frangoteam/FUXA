@@ -104,5 +104,32 @@
     "sass": "^1.36.0",
     "ts-node": "~10.9.1",
     "typescript": "~5.8.3"
+  },
+  "overrides": {
+    "tar": "^8.2.5",
+    "node-gyp": "^13.2.0",
+    "beasties": "^0.5.5",
+    "http-proxy-middleware@3.0.7": "^3.0.10",
+    "terser": "^5.51.3",
+    "tmp": "^0.2.6",
+    "uuid": "^11.1.1",
+    "vite": "^7.3.8",
+    "websocket-driver": "^0.8.0",
+    "semver@^7.0.0": "^7.8.6",
+    "cacache": {
+      "glob": "^15.0.14"
+    },
+    "@npmcli/package-json": {
+      "glob": "^15.0.14"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "^11.0.8"
+    },
+    "@tufjs/models": {
+      "minimatch": "^11.0.8"
+    },
+    "ignore-walk": {
+      "minimatch": "^11.0.8"
+    }
   }
 }
