@@ -16,7 +16,10 @@
         "electron-builder": "26.18.0"
     },
     "overrides": {
-        "tar": "^7.5.24"
+        "minimatch@^9.0.3": "^11.0.8",
+        "minimatch@^10.2.5": "^11.0.8",
+        "node-gyp": "^13.2.0",
+        "tar": "^8.2.5"
     },
     "build": {
         "appId": "com.frangoteam.fuxa",
