@@ -570,12 +570,14 @@ export interface TableOptions {
         show: boolean;
         height: number;
         fontSize?: number;
+        fontFamily?: string;
         color?: string;
         background?: string;
     };
     row?: {
         height: number;
         fontSize?: number;
+        fontFamily?: string;
         color?: string;
         background?: string;
     };
