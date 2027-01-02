@@ -22,6 +22,25 @@ module.exports = {
         return false;
     },
 
+    /**
+     * Compose the value of a tag from its raw value (scale, deadband, format) and set `tag.changed`
+     * from the composed value, so that a change hidden by the deadband is not saved in DAQ.
+     * Non scalar values (arrays, objects) keep the `changed` flag already set from the raw value.
+     * @param {object} tag - Tag reading with `rawValue`; receives `value` and `changed`
+     * @param {*} oldValue - Previous composed value (null if none)
+     * @param {object} [runtime]
+     * @param {object} [tagDef] - Tag definition (scale, deadband, ...), default `tag.tagref`
+     * @param {*} [rawValue] - Value to compose, default `tag.rawValue`
+     * @returns {*} The composed value
+     */
+    tagValueUpdate: async function (tag, oldValue, runtime = undefined, tagDef = tag.tagref, rawValue = tag.rawValue) {
+        tag.value = await module.exports.tagValueCompose(rawValue, oldValue, tagDef, runtime);
+        if (tag.value === null || typeof tag.value !== 'object') {
+            tag.changed = tag.value !== oldValue;
+        }
+        return tag.value;
+    },
+
     tagValueCompose: async function (value, oldValue, tag, runtime = undefined) {
         var obj = {value: null };
         if (tag) {

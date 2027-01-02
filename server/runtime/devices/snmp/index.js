@@ -657,7 +657,7 @@ function SnmpClient(_data, _logger, _events, _runtime) {
                 timestamp: timestamp
             };
             if (!utils.isNullOrUndefined(decoded.value)) {
-                entry.value = await deviceUtils.tagValueCompose(decoded.value, previous ? previous.value : null, _composeTag(tagDef), runtime);
+                await deviceUtils.tagValueUpdate(entry, previous ? previous.value : null, runtime, _composeTag(tagDef));
                 if (deviceUtils.tagDaqToSave(entry, timestamp)) {
                     toDaq[id] = entry;
                 }

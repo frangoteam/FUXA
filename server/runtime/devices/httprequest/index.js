@@ -377,7 +377,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                     requestItemsMap[id] = [reqdata[i]];
                     reqdata[i].changed = varsValue[id] && reqdata[i].value !== varsValue[id].value;
                     if (!utils.isNullOrUndefined(reqdata[i].value)) {
-                        reqdata[i].value = await deviceUtils.tagValueCompose(reqdata[i].value, varsValue[id] ? varsValue[id].value : null, data.tags[id], runtime);
+                        await deviceUtils.tagValueUpdate(reqdata[i], varsValue[id] ? varsValue[id].value : null, runtime, data.tags[id], reqdata[i].value);
                         reqdata[i].timestamp = timestamp;
                         if (this.addDaq && deviceUtils.tagDaqToSave(reqdata[i], timestamp)) {
                             changed[id] = reqdata[i];
@@ -417,7 +417,7 @@ function HTTPclient(_data, _logger, _events, _runtime) {
                 for (var id in result) {
                     result[id].changed = varsValue[id] && result[id].value !== varsValue[id].value;
                     if (!utils.isNullOrUndefined(result[id].value)) {
-                        result[id].value = await deviceUtils.tagValueCompose(result[id].value, varsValue[id] ? varsValue[id].value : null, result[id].tagref, runtime);
+                        await deviceUtils.tagValueUpdate(result[id], varsValue[id] ? varsValue[id].value : null, runtime, result[id].tagref, result[id].value);
                         result[id].timestamp = timestamp;
                         if (this.addDaq && deviceUtils.tagDaqToSave(result[id], timestamp)) {
                             changed[id] = result[id];
