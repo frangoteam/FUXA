@@ -11,7 +11,8 @@ import { ToastNotifierService } from '../../../../_services/toast-notifier.servi
     selector: 'app-scheduler',
     templateUrl: './scheduler.component.html',
     styleUrls: ['./scheduler.component.scss'],
-    encapsulation: ViewEncapsulation.None
+    encapsulation: ViewEncapsulation.None,
+    standalone: false
 })
 export class SchedulerComponent implements OnInit, OnDestroy, OnChanges, AfterViewInit {
     @ViewChild('schedulerContainer', { static: true }) schedulerContainer: ElementRef;

@@ -15,7 +15,8 @@ import { FlexActionComponent } from '../../../gauge-property/flex-action/flex-ac
 @Component({
     selector: 'app-html-switch-property',
     templateUrl: './html-switch-property.component.html',
-    styleUrls: ['./html-switch-property.component.scss']
+    styleUrls: ['./html-switch-property.component.scss'],
+    standalone: false
 })
 export class HtmlSwitchPropertyComponent implements OnInit, AfterViewInit {
 

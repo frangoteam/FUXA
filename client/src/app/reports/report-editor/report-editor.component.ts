@@ -17,12 +17,13 @@ import { map, takeUntil } from 'rxjs/operators';
 import { ProjectService } from '../../_services/project.service';
 import { PluginService } from '../../_services/plugin.service';
 import { PluginGroupType } from '../../_models/plugin';
-pdfMake.vfs = pdfFonts;
+(pdfMake as any).addVirtualFileSystem(pdfFonts);
 
 @Component({
     selector: 'app-report-editor',
     templateUrl: './report-editor.component.html',
-    styleUrls: ['./report-editor.component.scss']
+    styleUrls: ['./report-editor.component.scss'],
+    standalone: false
 })
 export class ReportEditorComponent implements OnInit, AfterViewInit, OnDestroy {
 

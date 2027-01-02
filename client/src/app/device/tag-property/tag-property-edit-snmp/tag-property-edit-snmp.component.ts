@@ -8,7 +8,8 @@ import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 @Component({
     selector: 'app-tag-property-edit-snmp',
     templateUrl: './tag-property-edit-snmp.component.html',
-    styleUrls: ['./tag-property-edit-snmp.component.scss']
+    styleUrls: ['./tag-property-edit-snmp.component.scss'],
+    standalone: false
 })
 export class TagPropertyEditSnmpComponent implements OnInit, OnDestroy {
     @Output() result = new EventEmitter<any>();

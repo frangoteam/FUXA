@@ -5,7 +5,8 @@ import { EthernetIPModule } from '../../_models/device';
 @Component({
     selector: 'app-device-enipmodule',
     templateUrl: './device-enipmodule.component.html',
-    styleUrls: ['./device-enipmodule.component.scss']
+    styleUrls: ['./device-enipmodule.component.scss'],
+    standalone: false
 })
 export class DeviceEnipmoduleComponent {
     constructor(

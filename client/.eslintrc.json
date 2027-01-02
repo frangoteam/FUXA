@@ -27,6 +27,8 @@
                 "@typescript-eslint/naming-convention": "off",
                 "@typescript-eslint/consistent-type-definitions": "error",
                 "@angular-eslint/no-output-native": "off",
+                "@angular-eslint/prefer-inject": "off",
+                "@angular-eslint/prefer-standalone": "off",
                 "@angular-eslint/component-selector": [
                     "off",
                     {

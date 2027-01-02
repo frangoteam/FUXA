@@ -38,7 +38,8 @@ const STATE_LANE_HEIGHT = 48;
 @Component({
     selector: 'ngx-uplot',
     templateUrl: './ngx-uplot.component.html',
-    styleUrls: ['./ngx-uplot.component.css']
+    styleUrls: ['./ngx-uplot.component.css'],
+    standalone: false
 })
 export class NgxUplotComponent implements OnInit, OnDestroy {
 
@@ -805,7 +806,7 @@ export class NgxUplotComponent implements OnInit, OnDestroy {
         if (Number.isNaN(y0) || Number.isNaN(y1)) {
             return null;
         }
-        let grd = this.uplot.ctx.createLinearGradient(x0, y0, x1, y1);
+        let grd = u.ctx.createLinearGradient(x0, y0, x1, y1);
 
         let prevColor;
 

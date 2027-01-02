@@ -6,7 +6,8 @@ import { HtmlButtonComponent } from '../html-button.component';
 @Component({
     selector: 'button-action-property',
     templateUrl: './button-action-property.component.html',
-    styleUrls: ['./button-action-property.component.scss']
+    styleUrls: ['./button-action-property.component.scss'],
+    standalone: false
 })
 export class ButtonActionPropertyComponent implements OnInit {
 
