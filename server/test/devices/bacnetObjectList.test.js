@@ -110,4 +110,60 @@ describe('BACnet object-list discovery', function () {
             [undefined]
         );
     });
+
+    describe('tag polling', function () {
+        for (const count of [0, 1, 20, 40, 220]) {
+            it(`reads ${count} tags without an extra batch`, async function () {
+                const clock = sandbox.useFakeTimers();
+                const requests = Array.from({ length: count }, (_, id) => id);
+                client.readPropertyMultiple = sandbox.stub().callsFake((address, batch, callback) => {
+                    callback(null, { values: batch });
+                });
+                const poll = device.apiFunctionWrapper('127.0.0.2', requests);
+                await clock.runAllAsync();
+                const result = await poll;
+                assert.equal(clock.now, 0);
+                assert.equal(client.readPropertyMultiple.callCount, Math.ceil(count / 20));
+                assert.deepEqual(result.values, requests);
+            });
+        }
+
+        it('polls each device in order as soon as the previous batch replies', async function () {
+            client.emit('iAm', { payload: { deviceId: 322 }, header: { sender: { address: '127.0.0.3' } } });
+            const clock = sandbox.useFakeTimers();
+            const tags = Array.from({ length: 41 }, (_, id) => ({ id, memaddress: '321', address: `0-${id}` }));
+            tags.push({ id: 41, memaddress: '322', address: '0-41' });
+            device.load({ tags });
+            const starts = [];
+            client.readPropertyMultiple = (address, requests, callback) => {
+                starts.push([clock.now, address, requests.length]);
+                const values = requests.map(({ objectId }) => ({
+                    objectId, values: [{ id: 85, value: [{ value: Number(objectId.instance) }] }]
+                }));
+                setTimeout(() => callback(null, { values }), 10);
+            };
+
+            const poll = device.polling();
+            await clock.runAllAsync();
+            await poll;
+            assert.deepEqual(starts, [[0, '127.0.0.2', 20], [10, '127.0.0.2', 20],
+                [20, '127.0.0.2', 1], [30, '127.0.0.3', 1]]);
+            assert.deepEqual(tags.map(tag => device.getValue(tag.id).value), tags.map(tag => tag.id));
+        });
+
+        it('passes an invalid reply back to polling without partial values', async function () {
+            client.readPropertyMultiple = sandbox.stub();
+            client.readPropertyMultiple.onFirstCall().callsArgWith(2, null, { values: [1] });
+            client.readPropertyMultiple.onSecondCall().callsArgWith(2, null, {});
+            assert.deepEqual(await device.apiFunctionWrapper('127.0.0.2', Array(21)), {});
+        });
+
+        it('rejects an aborted batch without requesting the remaining tags', async function () {
+            client.readPropertyMultiple = sandbox.stub();
+            client.readPropertyMultiple.onFirstCall().callsArgWith(2, null, { values: [] });
+            client.readPropertyMultiple.onSecondCall().callsArgWith(2, new Error('BacnetAbort - Reason:2'));
+            await assert.rejects(device.apiFunctionWrapper('127.0.0.2', Array(41)), /BacnetAbort/);
+            assert.equal(client.readPropertyMultiple.callCount, 2);
+        });
+    });
 });
