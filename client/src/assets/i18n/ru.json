@@ -1210,6 +1210,7 @@
     "device.tag-property-max": "Макс",
     "device.tag-property-divisor": "Делитель",
     "device.tag-property-address-offset": "Смещение адреса (1-65536)",
+    "device.tag-property-writeOnly": "Только запись (без опроса)",
     "device.tag-property-obj-name": "Название",
     "device.tag-property-path": "Путь",
     "device.tag-property-unit": "Единица измерения",

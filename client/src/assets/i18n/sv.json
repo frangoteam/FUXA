@@ -1209,6 +1209,7 @@
     "device.tag-property-max": "Max",
     "device.tag-property-divisor": "Divisor",
     "device.tag-property-address-offset": "Adressförskjutning (1-65536)",
+    "device.tag-property-writeOnly": "Endast skrivning (avfrågas inte)",
     "device.tag-property-obj-name": "Namn",
     "device.tag-property-path": "Sökväg",
     "device.tag-property-unit": "Enhet",

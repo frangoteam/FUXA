@@ -37,7 +37,11 @@ export class TagPropertyEditModbusComponent implements OnInit, OnDestroy {
             tagAddress: [this.data.tag.address, [Validators.required, Validators.min(0)]],
             tagMemoryAddress: [this.data.tag.memaddress, Validators.required],
             tagDescription: [this.data.tag.description],
-            tagDivisor: [this.data.tag.divisor]
+            tagDivisor: [this.data.tag.divisor],
+            writeOnly: [{
+                value: !!this.data.tag.options?.writeOnly,
+                disabled: this.isReadOnlyMemory(this.data.tag.memaddress)
+            }]
         });
         this.formGroup.controls.tagMemoryAddress.valueChanges.pipe(
             takeUntil(this.destroy$)
@@ -50,6 +54,12 @@ export class TagPropertyEditModbusComponent implements OnInit, OnDestroy {
                     tagType: ModbusTagType.Bool
                 });
                 this.formGroup.controls.tagType.disable();
+            }
+            if (this.isReadOnlyMemory(memaddress)) {
+                this.formGroup.controls.writeOnly.reset(false);
+                this.formGroup.controls.writeOnly.disable();
+            } else {
+                this.formGroup.controls.writeOnly.enable();
             }
         });
 
@@ -83,6 +93,10 @@ export class TagPropertyEditModbusComponent implements OnInit, OnDestroy {
             }
             return null;
         };
+    }
+
+    private isReadOnlyMemory(memaddress: string): boolean {
+        return memaddress === '100000' || memaddress === '300000';
     }
 
     onNoClick(): void {

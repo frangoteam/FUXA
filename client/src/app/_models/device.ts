@@ -87,7 +87,7 @@ export class Tag {
     divisor: number;
     /** not used yet */
     access: string;
-    /** Options, used for WebAPI and MQTT */
+    /** Options, used for WebAPI and MQTT, writeOnly by Modbus */
     options: any;
     /** Digits format of value, number of digits to appear after the decimal point */
     format: number;

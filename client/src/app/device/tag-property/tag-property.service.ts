@@ -127,6 +127,11 @@ export class TagPropertyService {
                     tag.memaddress = result.tagMemoryAddress;
                     tag.divisor = result.tagDivisor;
                     tag.description = result.tagDescription;
+                    if (result.writeOnly) {
+                        tag.options = { ...(tag.options || {}), writeOnly: true };
+                    } else if (tag.options?.writeOnly) {
+                        delete tag.options.writeOnly;
+                    }
                     if (checkToAdd) {
                         this.checkToAdd(tag, device);
                     } else if (tag.id !== oldTagId) {

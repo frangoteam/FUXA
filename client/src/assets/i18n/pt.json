@@ -1228,6 +1228,7 @@
     "device.tag-property-max": "Max",
     "device.tag-property-divisor": "Divisor",
     "device.tag-property-address-offset": "Desvio do Endereço (1-65536)",
+    "device.tag-property-writeOnly": "Apenas escrita (sem consulta)",
     "device.tag-property-obj-name": "Nome",
     "device.tag-property-path": "Caminho",
     "device.tag-property-unit": "Unidade",

@@ -1234,6 +1234,7 @@
     "device.tag-property-max": "الحد الأقصى",
     "device.tag-property-divisor": "القاسم",
     "device.tag-property-address-offset": "إزاحة العنوان (1-65536)",
+    "device.tag-property-writeOnly": "للكتابة فقط (بلا استطلاع)",
     "device.tag-property-obj-name": "الاسم",
     "device.tag-property-path": "المسار",
     "device.tag-property-unit": "الوحدة",

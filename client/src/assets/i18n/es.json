@@ -1215,6 +1215,7 @@
     "device.tag-property-max": "Maximo",
     "device.tag-property-divisor": "Divisor",
     "device.tag-property-address-offset": "Desplazamiento de dirección (1-65536)",
+    "device.tag-property-writeOnly": "Solo escritura (sin sondeo)",
     "device.tag-property-obj-name": "Nombre",
     "device.tag-property-path": "Trayectoria",
     "device.tag-property-unit": "Unidad",

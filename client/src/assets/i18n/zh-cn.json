@@ -1209,6 +1209,7 @@
     "device.tag-property-max": "最大",
     "device.tag-property-divisor": "除数",
     "device.tag-property-address-offset": "地址偏移（1-65536）",
+    "device.tag-property-writeOnly": "仅写入（不轮询）",
     "device.tag-property-obj-name": "名称",
     "device.tag-property-path": "路径",
     "device.tag-property-unit": "单位",
