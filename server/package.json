@@ -61,7 +61,8 @@
     "node-gyp": "^13.2.0",
     "picomatch": "4.0.4",
     "qs": "^6.17.2",
-    "tar": "^8.2.4"
+    "tar": "^8.2.4",
+    "serialize-javascript": "^7.1.7"
   },
   "devDependencies": {
     "@mapbox/node-pre-gyp": "^1.0.0",
